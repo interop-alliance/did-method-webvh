@@ -201,6 +201,24 @@ When porting an upstream PR, translate it through the following deliberate
 divergences (newest first). Library behavior and public API are otherwise kept
 aligned with upstream.
 
+### Lazy loading of the default verifier was declined
+
+Upstream (`0981464`, `0fd53b8`) imports `@noble/curves` inside
+`defaultVerifier.verify` through a `src/utils/ed25519.ts` shim. A failed
+import throws a new `VerifierLoadError`, which the resolvers report as
+`internalError` and two catch blocks rethrow.
+
+This fork declined it. `defaultWebvhLogVerifier` in `src/verifier.ts` keeps
+its static import, and there is no `VerifierLoadError`. The saving only
+reaches a consumer that always passes its own `verifier`, and the known
+consumers use the default. The cost would be a chunk-load failure mode on
+every verification path.
+
+**When porting:** upstream changes to the dynamic import, the
+`src/utils/ed25519.ts` shim, `VerifierLoadError`, or its rethrows are N/A.
+Other changes to `defaultVerifier` land on `defaultWebvhLogVerifier`. Future
+sweeps should not re-raise them.
+
 ### `didWebvhToHttps` and `parseDidWebvhUrl` were declined
 
 Upstream PR #224 (`3931ce6`, `d5c51ec`) added three public functions in

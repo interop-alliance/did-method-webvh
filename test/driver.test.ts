@@ -1,4 +1,6 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
+import { bytesToNumberLE, concatBytes } from '@noble/curves/utils.js';
+import { sha512 } from '@noble/hashes/sha2.js';
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { createDidWebvhDriver, defaultWebvhLogVerifier } from '../src/driver.js';
 import type { DIDLog, FetchLike, VerificationMethod } from '../src/interfaces.js';
@@ -221,6 +223,67 @@ describe('defaultWebvhLogVerifier', () => {
     expect(await defaultWebvhLogVerifier.verify(signature, new TextEncoder().encode('tampered'), publicKey)).toBe(
       false
     );
+  });
+
+  test('rejects a small-order public key that ZIP-215 verification accepts', async () => {
+    // The identity point as the public key and as R, with S = 0. The ZIP-215
+    // equation holds for every message under this key.
+    const message = new TextEncoder().encode('did:webvh log entry');
+    const identity = new Uint8Array(32);
+    identity[0] = 1;
+    const signature = new Uint8Array(64);
+    signature.set(identity, 0);
+
+    expect(ed25519.verify(signature, message, identity)).toBe(true);
+    expect(await defaultWebvhLogVerifier.verify(signature, message, identity)).toBe(false);
+  });
+
+  test('rejects a non-canonical encoding of R that ZIP-215 verification accepts', async () => {
+    // An ordinary key pair, with R set to the identity point and S = k * a.
+    // The canonical encoding of R passes strict verification, so the
+    // non-canonical case below is rejected for its encoding alone.
+    const message = new TextEncoder().encode('did:webvh log entry');
+    const secretKey = ed25519.utils.randomSecretKey();
+    const publicKey = ed25519.getPublicKey(secretKey);
+    const { scalar } = ed25519.utils.getExtendedPublicKey(secretKey);
+    const Fn = ed25519.Point.Fn;
+
+    function signWithR(r: Uint8Array): Uint8Array {
+      const k = Fn.create(bytesToNumberLE(sha512(concatBytes(r, publicKey, message))));
+      const signature = new Uint8Array(64);
+      signature.set(r, 0);
+      signature.set(Fn.toBytes(Fn.mul(k, scalar)), 32);
+      return signature;
+    }
+
+    const canonicalIdentity = new Uint8Array(32);
+    canonicalIdentity[0] = 1;
+    // y = p + 1, which decodes to the same point under ZIP-215.
+    const nonCanonicalIdentity = new Uint8Array(32).fill(0xff);
+    nonCanonicalIdentity[0] = 0xee;
+    nonCanonicalIdentity[31] = 0x7f;
+
+    const canonical = signWithR(canonicalIdentity);
+    expect(await defaultWebvhLogVerifier.verify(canonical, message, publicKey)).toBe(true);
+
+    const nonCanonical = signWithR(nonCanonicalIdentity);
+    expect(ed25519.verify(nonCanonical, message, publicKey)).toBe(true);
+    expect(await defaultWebvhLogVerifier.verify(nonCanonical, message, publicKey)).toBe(false);
+  });
+
+  test('rejects a non-canonical encoding of the public key', async () => {
+    // y = p + 1 is the identity point, so this key is also small-order. A
+    // non-canonical key that is not small-order has no known secret key, so
+    // the encoding rule cannot be tested on its own for the public key.
+    const message = new TextEncoder().encode('did:webvh log entry');
+    const publicKey = new Uint8Array(32).fill(0xff);
+    publicKey[0] = 0xee;
+    publicKey[31] = 0x7f;
+    const signature = new Uint8Array(64);
+    signature[0] = 1;
+
+    expect(ed25519.verify(signature, message, publicKey)).toBe(true);
+    expect(await defaultWebvhLogVerifier.verify(signature, message, publicKey)).toBe(false);
   });
 
   test('throws (does not swallow) on malformed input', async () => {

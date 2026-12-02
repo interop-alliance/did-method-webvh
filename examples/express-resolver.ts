@@ -62,6 +62,11 @@ class ExpressVerifier implements Verifier {
     throw new Error('Not implemented');
   }
 
+  // A custom verifier sets its own acceptance rules. This one uses
+  // `@stablelib/ed25519`, which can differ from the library's
+  // `defaultWebvhLogVerifier` (strict `@noble/curves` verification) on
+  // edge-case keys and signatures. Omit the `verifier` option to get the
+  // default.
   async verify(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): Promise<boolean> {
     try {
       return verify(publicKey, message, signature);

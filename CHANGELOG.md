@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.22.1 - TBD
+
+### Changed
+
+- Behavior change: `defaultWebvhLogVerifier` now uses strict verification
+  (`zip215: false`), as upstream does. It rejects non-canonical point
+  encodings (per RFC 8032) and small-order public keys, both of which it
+  previously accepted. A log or witness proof that relied on either now
+  fails verification. This applies wherever the default verifier is used.
+- `package.json` declares `"sideEffects": false`, so bundlers can drop
+  unused modules (upstream `64346f2`).
+
 ## 5.22.0 - 2026-11-23
 
 ### Added
