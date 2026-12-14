@@ -83,7 +83,8 @@ const SECRET_PROPERTIES = ['secretKeyMultibase', 'secretSeedMultibase'];
  * Multikey) is present -- nested material counts, since a
  * verification method type that carries its keys one level down would
  * otherwise be spread into the document untouched by `normalizeVMs`. `path`
- * names the root for the error message.
+ * names the root for the error message. A `@context` value is not walked. An
+ * inline JSON-LD context defines those names as terms and holds no keys.
  */
 export function assertNoPrivateKeyMaterial(value: unknown, path: string): void {
   if (Array.isArray(value)) {
@@ -97,6 +98,9 @@ export function assertNoPrivateKeyMaterial(value: unknown, path: string): void {
   }
 
   for (const [property, nestedValue] of Object.entries(value)) {
+    if (property === '@context') {
+      continue;
+    }
     const propertyPath = `${path}.${property}`;
     if (SECRET_PROPERTIES.includes(property) && nestedValue !== undefined) {
       throw new Error(

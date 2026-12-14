@@ -18,7 +18,12 @@ import {
 } from '../utils/iso8601-datetime.js';
 import { normalizeCreateDidAddress, requireDidDocumentId, withNormalizedUpdateKeys } from '../utils.js';
 import { createResolveVM } from '../vm-resolver.js';
-import { prepareDeactivationEntry, prepareGenesisEntry, prepareUpdateEntry } from './method.v1.0.entries.js';
+import {
+  prepareDeactivationEntry,
+  prepareGenesisEntry,
+  prepareUpdateEntry,
+  updateMethodVersions,
+} from './method.v1.0.entries.js';
 import { applyEntryToMeta } from './method.v1.0.meta.js';
 import {
   type InternalResolutionOptions,
@@ -26,11 +31,18 @@ import {
   type TraversedResolution,
   traverseV1Log,
 } from './method.v1.0.resolution.js';
-import { type MethodProfile, WEBVH_PROFILE } from './profile.js';
+import {
+  defaultMethodVersion,
+  findMethodVersion,
+  type MethodProfile,
+  methodVersionOfLog,
+  WEBVH_PROFILE,
+} from './profile.js';
 
 /**
- * `updateKeys` accepts Ed25519 multikeys or did:key identifiers (with an
- * optional matching fragment); entries and metadata always contain bare
+ * `updateKeys` accepts multikeys, did:key DIDs or did:key verification
+ * method ids (`#<multikey>`, or `#vm` for an ML-DSA key) of a key type the
+ * method version permits; entries and metadata always contain bare
  * multikeys.
  */
 export const createDID = async (options: CreateDIDInterface): Promise<CreateDIDResult> => {
@@ -77,14 +89,16 @@ export async function createDIDForController(
   controller: string,
   profile: MethodProfile
 ): Promise<CreateDIDResult> {
-  if (options.method && options.method !== profile.method) {
+  const methodVersion =
+    options.method === undefined ? defaultMethodVersion(profile) : findMethodVersion(profile, options.method);
+  if (!methodVersion) {
     throw new Error(`'${options.method}' is not a supported method version.`);
   }
   assertLocationOptionsAllowed(options, profile, 'createDID');
   if (!options.updateKeys) {
     throw new Error('Update keys not supplied');
   }
-  options = withNormalizedUpdateKeys(options);
+  options = withNormalizedUpdateKeys(options, methodVersion);
   if (options.created) {
     validateUtcIso8601NotInFuture(options.created, 'createDID created');
   }
@@ -95,6 +109,7 @@ export async function createDIDForController(
     controller,
     createdDate,
     profile,
+    methodVersion,
   });
 
   const didId = requireDidDocumentId(entry.state.id);
@@ -142,19 +157,20 @@ const resolvePriorMeta = async (
 ): Promise<DIDResolutionMeta> => priorMeta ?? (await resolveDIDFromLog(log, { ...resolutionOptions, profile })).meta;
 
 /**
- * Supplied `updateKeys` are normalized from Ed25519 multikeys or did:key
- * identifiers to bare multikeys before preparation, including pre-rotation
- * hash checks.
+ * Supplied `updateKeys` are normalized from multikeys or did:key identifiers
+ * to bare multikeys before preparation, including pre-rotation hash checks.
+ * Their key types must be permitted by the method version the new entry is
+ * written under: the one in effect, or the one `method` raises to.
  */
 export const updateDID = async (
   options: UpdateDIDInterface,
   profile: MethodProfile = WEBVH_PROFILE
 ): Promise<UpdateDIDResult> => {
   assertLocationOptionsAllowed(options, profile, 'updateDID');
-  options = withNormalizedUpdateKeys(options);
   const log = options.log;
   const lastEntry = log[log.length - 1];
   const lastMeta = await resolvePriorMeta(log, options, profile);
+  options = withNormalizedUpdateKeys(options, updateMethodVersions(log, options.method, profile).next);
   const currentUpdateKeys = options.updateKeys;
   if (lastMeta.deactivated) {
     throw new Error('Cannot update deactivated DID');
@@ -209,8 +225,7 @@ export const updateDID = async (
 /**
  * Appends a deactivation entry, which writes `updateKeys: []` unless the
  * caller supplies `updateKeys`. Supplied `updateKeys` are normalized from
- * Ed25519 multikeys or did:key identifiers to bare multikeys before
- * preparation.
+ * multikeys or did:key identifiers to bare multikeys before preparation.
  *
  * A DID with pre-rotation active is refused: an entry under pre-rotation must
  * carry the pre-committed keys, so it cannot also empty `updateKeys`. Call
@@ -220,10 +235,10 @@ export const deactivateDID = async (
   options: DeactivateDIDInterface,
   profile: MethodProfile = WEBVH_PROFILE
 ): Promise<{ did: string; doc: DIDDoc; meta: DIDResolutionMeta; log: DIDLog }> => {
-  options = withNormalizedUpdateKeys(options);
   const log = options.log;
   const lastEntry = log[log.length - 1];
   const lastMeta = await resolvePriorMeta(log, options, profile);
+  options = withNormalizedUpdateKeys(options, methodVersionOfLog(log, profile));
   if (lastMeta.deactivated) {
     throw new Error('DID already deactivated');
   }
@@ -236,6 +251,7 @@ export const deactivateDID = async (
     lastMeta,
     versionNumber,
     createdDate,
+    profile,
   });
 
   const meta = applyEntryToMeta(entry, lastMeta);

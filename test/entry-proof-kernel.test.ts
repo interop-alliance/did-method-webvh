@@ -106,7 +106,7 @@ describe('verifyEntryProofs (parameterized log kernel)', () => {
     ).rejects.toThrow(`Verification Method ${CONTROLLER_VM_ID} not found`);
   });
 
-  test('a resolved key without the Ed25519 multikey header is refused', async () => {
+  test('a resolved key of a type no cryptosuite signs with is refused', async () => {
     const x25519Key = multibaseEncode(
       new Uint8Array([0xec, 0x01, ...new Uint8Array(32)]),
       MultibaseEncoding.BASE58_BTC
@@ -118,7 +118,7 @@ describe('verifyEntryProofs (parameterized log kernel)', () => {
         authorize: allowAll,
         resolveVM: async () => ({ publicKeyMultibase: x25519Key }),
       })
-    ).rejects.toThrow('Unexpected multikey codec: expected 0xed, got 0xec');
+    ).rejects.toThrow('Unsupported key type for a proof: multicodec 0xec');
   });
 
   test('a tampered entry fails signature verification', async () => {

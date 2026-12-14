@@ -17,9 +17,9 @@ import { defaultWebvhLogVerifier } from './verifier.js';
 /**
  * Creates a new did:webvh DID and initial DID log.
  *
- * `updateKeys` accepts Ed25519 multikeys or did:key identifiers (with an
- * optional matching fragment); entries and metadata always contain bare
- * multikeys.
+ * `updateKeys` accepts multikeys, did:key DIDs or did:key verification
+ * method ids (`#<multikey>`, or `#vm` for an ML-DSA key); entries and
+ * metadata always contain bare multikeys.
  *
  * @param options DID creation options.
  * @returns The created DID, resolved document, and DID log.

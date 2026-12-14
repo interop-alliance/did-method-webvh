@@ -6,6 +6,7 @@ coverage
 node_modules
 claude_chats
 *.jsonl
+!test/vectors/*/did.jsonl
 did.json
 dist/
 *.tsbuildinfo

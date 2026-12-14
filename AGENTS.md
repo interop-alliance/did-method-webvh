@@ -6,8 +6,10 @@ code in this repository.
 ## Overview
 
 This is a TypeScript library implementing the `did:webvh` specification ([v1.0])
-for Decentralized Identifiers (DIDs). It provides create, resolve, update, and
-deactivate operations, plus example resolver servers. It also implements
+for Decentralized Identifiers (DIDs). It also implements `did:webvh:1.1`
+(ML-DSA proofs) from the open spec PR decentralized-identity/didwebvh#324. It
+provides create, resolve, update, and deactivate operations, plus example
+resolver servers. It also implements
 `did:vh` (DIF Editors Draft v0.1) over the same log code, exported from the
 `/vh` subpath.
 
@@ -70,8 +72,11 @@ npm run lint
 
 - **[src/method_versions/profile.ts](src/method_versions/profile.ts)** --
   `MethodProfile`, with `WEBVH_PROFILE` and `VH_PROFILE`. The three modules
-  below take the `method` parameter value, the `state.id` parser and the rule
-  differences from a profile, and default to did:webvh.
+  below take the `method` parameter values, the `state.id` parser and the
+  rule differences from a profile, and default to did:webvh. A profile's
+  `versions` lists the `MethodVersion`s it accepts, lowest first, each with
+  its permitted cryptosuites (`did:webvh:1.0` and `did:vh:1.0`:
+  `eddsa-jcs-2022`; `did:webvh:1.1`: also the three ML-DSA suites).
 
 - **[src/method_versions/method.v1.0.ts](src/method_versions/method.v1.0.ts)** --
   Spec (v1.0) entry points for `createDID`, `updateDID`, `deactivateDID`, and
@@ -81,15 +86,26 @@ npm run lint
   `prepareDeactivationEntry`, and entry finalization (hashing + signing).
 - **[src/method_versions/method.v1.0.resolution.ts](src/method_versions/method.v1.0.resolution.ts)** --
   Log resolution: entry validation, hash-chain and pre-rotation checks,
-  witness threshold enforcement, version selection. Logs declaring any other
-  `method` version are rejected during resolution.
+  witness threshold enforcement, version selection. It tracks the method
+  version in effect (an entry that raises it is processed under the new
+  one) and whether an earlier entry had a post-quantum proof. Logs
+  declaring a `method` value the profile does not list are rejected.
 
 ### Key Supporting Modules
 
 - **[src/cryptography.ts](src/cryptography.ts)** -- `AbstractCrypto` base class
   for implementors to extend; `createDataIntegrityProofTemplate` and
-  `signDataIntegrityProof` for proof construction; data preparation for
-  signing. Consumers implement `sign()` and `verify()`.
+  `signDataIntegrityProof` for proof construction; `createSigningInput`, the
+  signing input by cryptosuite (`prepareDataForSigning` for eddsa-jcs-2022).
+  Consumers implement `sign()` and `verify()`.
+- **[src/cryptosuites.ts](src/cryptosuites.ts)** -- The cryptosuite table
+  (suite, multikey codec, key algorithm, post-quantum flag, `proofValue`
+  encoding) and the key and `proofValue` checks built on it. The ML-DSA
+  signing input comes from `@interop/mldsa-signature`; nothing here derives
+  hashes itself.
+- **[src/verifier.ts](src/verifier.ts)** -- `defaultWebvhLogVerifier`:
+  Ed25519 over `@noble/curves`, ML-DSA over `@interop/mldsa-multikey`,
+  chosen by the `algorithm` argument the resolver passes.
 - **[src/witness.ts](src/witness.ts)** -- Witness proof primitives and
   validation: `countVerifiedWitnessApprovals`, `validateWitnessParameter`,
   `resolveWitnessParameter`, `createWitnessProof`, `fetchWitnessProofs`.
@@ -176,6 +192,13 @@ mock), `createTestSigner()`, `createTestVerifier()`,
 `generateTestVerificationMethod()`, and `nextSecond()` for use across all test
 files. Tests use Vitest.
 
+**[test/vectors/](test/vectors/)** holds committed logs (`did.jsonl`,
+`did-witness.json`) with the document and metadata each must resolve to
+(`expected.json`), checked by `test/vectors.test.ts`. ML-DSA signing is
+hedged and the keys are not kept, so a vector cannot be edited by hand.
+Regenerate all of them with `npx tsx test/vectors/generate.ts`; the tests
+do not run it. `.gitignore` excludes `*.jsonl` except these logs.
+
 ### Examples
 
 **[examples/](examples/)** contains reference implementations:
@@ -201,6 +224,47 @@ When porting an upstream PR, translate it through the following deliberate
 divergences (newest first). Library behavior and public API are otherwise kept
 aligned with upstream.
 
+### did:webvh 1.1 (ML-DSA proofs) is implemented ahead of upstream
+
+This fork implements `did:webvh:1.1` from the open spec PR
+decentralized-identity/didwebvh#324. As of 2026-12-14 that PR is not merged
+and upstream has no 1.1 or ML-DSA work. Version 1.1 permits the
+`mldsa44-jcs-2024`, `mldsa65-jcs-2024` and `mldsa87-jcs-2024` cryptosuites
+beside
+`eddsa-jcs-2022`, requires a proof's suite to match its key type, forbids a
+key signing two proofs of one entry, and requires a post-quantum proof on
+every entry after the first one that has one. `createDID` still writes
+`did:webvh:1.0` by default. `Verifier.verify` takes an optional fourth
+`algorithm` argument.
+
+The suite table is `src/cryptosuites.ts`. The method versions and their
+permitted suites are `versions` in `src/method_versions/profile.ts`. The
+ML-DSA signing input comes from `@interop/mldsa-signature` and ML-DSA
+verification from `@interop/mldsa-multikey`.
+
+ML-DSA proofs name `did:key:<multikey>#vm`. That form follows
+w3c-ccg/did-key-spec#78 and is ahead of the #324 text, which pins the long
+`did:key:<multikey>#<multikey>` form. Ed25519 proofs keep the long form.
+`parseDidKeyVerificationMethod` in `src/utils/did-key.ts` is the one reader.
+It accepts `#<multikey>` for any key, and `#vm` only for a base64url (`u`)
+multikey. A fragmentless `did:key` and any other fragment are rejected,
+under every method version and for did:vh. The key always comes from the
+DID, so both forms are one key for the one-key-one-proof rule and for
+witness counting. `didKeyVerificationMethodId` in the same file is the one
+writer. `decodeProofValue` in `src/cryptosuites.ts` accepts base58btc or base64url
+for every suite, under every method version; the suite table's
+`proofValueEncoding` is the encoding the writers use.
+
+**When porting:** an upstream change that hard-codes `eddsa-jcs-2022`,
+`decodeEd25519Multikey` or an Ed25519-only witness or update key check
+lands on the table and the `MethodVersion` in effect, so it keeps applying
+per method version. Upstream tests or fixtures that use a fragmentless
+`did:key` verification method needs the long form here. If the spec PR changes before it
+merges, follow the merged text. If did-key-spec#78 or #324 settles on a
+different ML-DSA fragment, change `didKeyVerificationMethodId` and the
+reader together. If upstream adds 1.1 support of its own, reconcile with it then,
+keeping did:vh on `eddsa-jcs-2022` alone.
+
 ### Lazy loading of the default verifier was declined
 
 Upstream (`0981464`, `0fd53b8`) imports `@noble/curves` inside
@@ -209,7 +273,8 @@ import throws a new `VerifierLoadError`, which the resolvers report as
 `internalError` and two catch blocks rethrow.
 
 This fork declined it. `defaultWebvhLogVerifier` in `src/verifier.ts` keeps
-its static import, and there is no `VerifierLoadError`. The saving only
+its static imports (`@noble/curves`, and `@interop/mldsa-multikey` for
+ML-DSA), and there is no `VerifierLoadError`. The saving only
 reaches a consumer that always passes its own `verifier`, and the known
 consumers use the default. The cost would be a chunk-load failure mode on
 every verification path.
@@ -247,9 +312,9 @@ Upstream's log code is did:webvh-only: it imports the `method` constant and
 the identifier parser directly. This fork also implements did:vh, so
 `method.v1.0.ts`, `method.v1.0.entries.ts` and `method.v1.0.resolution.ts`
 read those from a `MethodProfile` (`src/method_versions/profile.ts`). The
-profile supplies the `method` parameter value, the `state.id` parser,
-whether the DID names a location, and the rule flags that differ between the
-two methods. `WEBVH_PROFILE` is the default everywhere and reproduces
+profile supplies the `method` parameter values and their permitted
+cryptosuites, the `state.id` parser, whether the DID names a location, and
+the rule flags that differ between the two methods. `WEBVH_PROFILE` is the default everywhere and reproduces
 this fork's did:webvh behavior. `VH_PROFILE` is passed only by `src/vh.ts`. As of
 2026-11-07 upstream has no did:vh work.
 
@@ -396,8 +461,8 @@ only the library-side change.
 Upstream supports both `did:webvh:1.0` and the legacy `did:webvh:0.5` spec via
 `src/method_versions/method.v0.5.ts`, with `src/method.ts` routing operations by
 detected version. This fork deleted the v0.5 module; `src/method.ts` always
-delegates to the v1.0 implementation, which rejects logs declaring any other
-`method` version.
+delegates to the v1.0 implementation, which rejects logs declaring a `method`
+value other than `did:webvh:1.0` or `did:webvh:1.1`.
 
 **When porting:** upstream changes to `method.v0.5.ts` are dropped. Upstream
 changes to the version-routing logic in `method.ts` map onto this fork's flat

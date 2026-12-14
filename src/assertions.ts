@@ -1,19 +1,27 @@
 import {
+  createSigningInput,
   hashCanonicalDocument,
-  prepareDataForSigning,
   resolvePublicKeyMultibase,
   validateWebvhProofShape,
 } from './cryptography.js';
-import type { DataIntegrityProof, DIDLogEntry, ResolveVerificationMethod, Verifier } from './interfaces.js';
-import { type MethodProfile, WEBVH_PROFILE } from './method_versions/profile.js';
-import { deriveNextKeyHash } from './utils/crypto.js';
 import {
-  decodeBase58Btc,
-  decodeEd25519Multikey,
-  decodeMultihash,
-  MultihashAlgorithm,
-  multibaseDecode,
-} from './utils/multiformats.js';
+  DEFAULT_CRYPTOSUITES,
+  decodeProofKey,
+  decodeProofValue,
+  getCryptosuite,
+  type PermittedCryptosuites,
+} from './cryptosuites.js';
+import type {
+  DataIntegrityCryptosuite,
+  DataIntegrityProof,
+  DIDLogEntry,
+  ResolveVerificationMethod,
+  Verifier,
+} from './interfaces.js';
+import { type MethodProfile, type MethodVersion, WEBVH_PROFILE, WEBVH_VERSION_1_0 } from './method_versions/profile.js';
+import { hashUpdateKey } from './utils/crypto.js';
+import { isDidKey } from './utils/did-key.js';
+import { decodeBase58Btc, decodeMultihash, MultihashAlgorithm } from './utils/multiformats.js';
 import { isJsonObject } from './utils/object.js';
 import { parseDidKeyVerificationMethod } from './utils.js';
 
@@ -90,23 +98,21 @@ export function assertDefinedParameters(
   }
 }
 
-const isKeyAuthorized = (verificationMethod: string, updateKeys: string[]): boolean => {
-  return updateKeys.includes(parseDidKeyVerificationMethod(verificationMethod).keyMultibase);
-};
-
 /**
  * Generic log-entry proof verification: the format-independent half of
  * `documentStateIsValid`, with the two method-specific decisions injected --
  * `authorize` (which signing keys may extend the log; throws to refuse) and
  * `resolveVM` (how a proof's `verificationMethod` id resolves to key
- * material). The fixed proof shape (`DataIntegrityProof` / `assertionMethod` /
- * `eddsa-jcs-2022`, Ed25519 multikey) is part of the kernel and is not
- * parameterized. Non-DID log profiles supply their own authorization rule
+ * material). Non-DID log profiles supply their own authorization rule
  * (e.g. verification against an externally verified controller document);
- * the did:webvh method is one caller, via `documentStateIsValid`. Resolves
- * only after every proof in the array verified, in order, throwing on the
- * first failure; callers that defer policy checks until after the call
- * depend on this.
+ * the did:webvh method is one caller, via `documentStateIsValid`.
+ *
+ * Each proof must be a `DataIntegrityProof` with purpose `assertionMethod`
+ * and a cryptosuite in `cryptosuites` (`eddsa-jcs-2022` alone when omitted).
+ * The resolved key's type must be the one that suite signs with, and an
+ * ML-DSA `proofValue` must be base64url encoded. Resolves only after every
+ * proof in the array verified, in order, throwing on the first failure;
+ * callers that defer policy checks until after the call depend on this.
  */
 export const verifyEntryProofs = async (
   entry: { proof?: DataIntegrityProof | DataIntegrityProof[] },
@@ -114,10 +120,13 @@ export const verifyEntryProofs = async (
     verifier,
     authorize,
     resolveVM,
+    cryptosuites = DEFAULT_CRYPTOSUITES,
   }: {
     verifier?: Verifier;
     authorize: (proof: DataIntegrityProof) => void | Promise<void>;
     resolveVM: ResolveVerificationMethod;
+    /** The cryptosuites the proofs may use. Defaults to `eddsa-jcs-2022` alone. */
+    cryptosuites?: readonly DataIntegrityCryptosuite[];
   }
 ) => {
   if (!verifier) {
@@ -135,25 +144,42 @@ export const verifyEntryProofs = async (
   let entryHash: Uint8Array | undefined;
   for (let i = 0; i < proofs.length; i++) {
     const proof = proofs[i];
+    if (!isJsonObject(proof)) {
+      throw new Error(`Proof ${i} of the DID log entry must be a JSON object`);
+    }
+    if (typeof proof.verificationMethod !== 'string') {
+      throw new Error(`Proof ${i} of the DID log entry must have a string verificationMethod`);
+    }
 
     await authorize(proof);
 
-    validateWebvhProofShape(proof, (field, value) => {
+    validateWebvhProofShape(proof, cryptosuites, (field, value) => {
       if (field === 'type') return `Unknown proof type ${value}`;
       if (field === 'proofPurpose') {
         return `Invalid proof purpose '${value}' for DID log entry proof. Expected 'assertionMethod'.`;
       }
+      if (getCryptosuite(value)) {
+        return `Cryptosuite ${value} is not permitted for this entry; permitted: ${cryptosuites.join(', ')}`;
+      }
       return `Unknown cryptosuite ${value}`;
     });
 
-    const publicKey = decodeEd25519Multikey(await resolvePublicKeyMultibase(resolveVM, proof.verificationMethod));
+    const { suite, keyBytes } = decodeProofKey(await resolvePublicKeyMultibase(resolveVM, proof.verificationMethod));
+    if (suite.name !== proof.cryptosuite) {
+      throw new Error(
+        `Proof ${i} cryptosuite ${proof.cryptosuite} does not match its ${suite.algorithm} key; expected ${suite.name}`
+      );
+    }
 
     const { proofValue, ...restProof } = proof;
-    const signature = multibaseDecode(proofValue).bytes;
-    entryHash ??= await hashCanonicalDocument(rest);
-    const input = await prepareDataForSigning(rest, restProof, { documentHash: entryHash });
+    const signature = decodeProofValue(proofValue);
+    // Only the eddsa-jcs-2022 signing input reuses the document hash.
+    if (!suite.createVerifyCryptosuite) {
+      entryHash ??= await hashCanonicalDocument(rest);
+    }
+    const input = await createSigningInput(rest, restProof, { documentHash: entryHash });
 
-    const verified = await verifier.verify(signature, input, publicKey);
+    const verified = await verifier.verify(signature, input, keyBytes, suite.algorithm);
 
     if (!verified) {
       throw new Error(`Proof ${i} failed verification (proofValue: ${proofValue})`);
@@ -162,29 +188,44 @@ export const verifyEntryProofs = async (
   return true;
 };
 
+/**
+ * Verifies a did:webvh (or did:vh) log entry's proofs against the keys
+ * authorized to sign it. `methodVersion` is the method version in effect for
+ * the entry: it sets the permitted cryptosuites, and whether one key may sign
+ * more than one of the entry's proofs. It defaults to did:webvh 1.0.
+ */
 export const documentStateIsValid = async (
   entry: DIDLogEntry,
   {
     updateKeys,
     verifier,
     resolveVM,
+    methodVersion = WEBVH_VERSION_1_0,
   }: {
     updateKeys: string[];
     verifier?: Verifier;
     /** Injected by the method layer; the default lives in `vm-resolver.ts`. */
     resolveVM: ResolveVerificationMethod;
+    methodVersion?: MethodVersion;
   }
 ) => {
+  const signingKeys = new Set<string>();
   return verifyEntryProofs(entry, {
     verifier,
+    cryptosuites: methodVersion.cryptosuites,
     authorize: (proof) => {
-      if (!proof.verificationMethod.startsWith('did:key:')) {
+      if (!isDidKey(proof.verificationMethod)) {
         throw new Error(`Unsupported verification method for DID log entry authorization: ${proof.verificationMethod}`);
       }
 
-      if (!isKeyAuthorized(proof.verificationMethod, updateKeys)) {
+      const { keyMultibase } = parseDidKeyVerificationMethod(proof.verificationMethod);
+      if (!updateKeys.includes(keyMultibase)) {
         throw new Error(`Key ${proof.verificationMethod} is not authorized to update.`);
       }
+      if (methodVersion.uniqueProofKeys && signingKeys.has(keyMultibase)) {
+        throw new Error(`Key ${proof.verificationMethod} signs more than one proof of the entry.`);
+      }
+      signingKeys.add(keyMultibase);
     },
     resolveVM,
   });
@@ -194,25 +235,36 @@ export const hashChainIsValid = (derivedHash: string, logEntryHash: string) => {
   return derivedHash === logEntryHash;
 };
 
-export const newKeysAreInNextKeys = async (updateKeys: string[], previousNextKeyHashes: string[]): Promise<void> => {
+/**
+ * Requires every key an entry reveals under pre-rotation to hash to a value
+ * in the previous `nextKeyHashes`. Each key must also be of a type the
+ * method version in effect permits (`methodVersion`, did:webvh 1.0 by
+ * default): Ed25519 alone under did:webvh 1.0 and did:vh, and also ML-DSA-44,
+ * ML-DSA-65 and ML-DSA-87 under did:webvh 1.1.
+ */
+export const newKeysAreInNextKeys = async (
+  updateKeys: string[],
+  previousNextKeyHashes: string[],
+  methodVersion: PermittedCryptosuites = WEBVH_VERSION_1_0
+): Promise<void> => {
   if (previousNextKeyHashes.length === 0) {
     return;
   }
 
   for (const key of updateKeys) {
-    const keyHash = await deriveNextKeyHash(key);
+    const keyHash = await hashUpdateKey(key, methodVersion);
     if (!previousNextKeyHashes.includes(keyHash)) {
       throw new Error(`Invalid update key ${keyHash}. Not found in nextKeyHashes ${previousNextKeyHashes}`);
     }
   }
 };
 
-const isEd25519Multikey = (value: string): boolean => {
+/** The key algorithm of `value` when it is a multikey some suite signs with. */
+const multikeyAlgorithm = (value: string): string | undefined => {
   try {
-    decodeEd25519Multikey(value);
-    return true;
+    return decodeProofKey(value).suite.algorithm;
   } catch {
-    return false;
+    return undefined;
   }
 };
 
@@ -233,7 +285,7 @@ export const assertValidNextKeyHashes = (nextKeyHashes: unknown, context = 'next
       throw new Error(`${label} must be a non-empty derived pre-rotation key hash`);
     }
 
-    if (nextKeyHash.startsWith('did:key:')) {
+    if (isDidKey(nextKeyHash)) {
       throw new Error(
         `${label} must be a derived pre-rotation key hash, not a did:key. Use deriveNextKeyHash() first.`
       );
@@ -242,9 +294,10 @@ export const assertValidNextKeyHashes = (nextKeyHashes: unknown, context = 'next
     try {
       decodeMultihash(decodeBase58Btc(nextKeyHash), MultihashAlgorithm.SHA2_256);
     } catch (hashError) {
-      if (isEd25519Multikey(nextKeyHash)) {
+      const algorithm = multikeyAlgorithm(nextKeyHash);
+      if (algorithm) {
         throw new Error(
-          `${label} must be a derived pre-rotation key hash, not an Ed25519 multikey. Use deriveNextKeyHash() first.`
+          `${label} must be a derived pre-rotation key hash, not an ${algorithm} multikey. Use deriveNextKeyHash() first.`
         );
       }
       const message = hashError instanceof Error ? hashError.message : String(hashError);

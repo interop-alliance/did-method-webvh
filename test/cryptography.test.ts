@@ -69,7 +69,7 @@ describe('Injectable Cryptography Tests', () => {
     // Create a mock implementation that succeeds verification
     mockImplementation = new MockCryptoImplementation({
       verificationMethod: {
-        id: 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK',
+        id: 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK#z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK',
         type: 'Multikey',
         publicKeyMultibase: updateKey,
       },
@@ -79,7 +79,7 @@ describe('Injectable Cryptography Tests', () => {
     failingMockImplementation = new MockCryptoImplementation(
       {
         verificationMethod: {
-          id: 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK',
+          id: 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK#z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK',
           type: 'Multikey',
           publicKeyMultibase: updateKey,
         },
@@ -97,7 +97,8 @@ describe('Injectable Cryptography Tests', () => {
     testProof = {
       type: 'DataIntegrityProof',
       cryptosuite: 'eddsa-jcs-2022',
-      verificationMethod: 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK',
+      verificationMethod:
+        'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK#z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK',
       created: '2024-03-06T00:00:00Z',
       proofPurpose: 'assertionMethod',
     };
@@ -342,7 +343,7 @@ describe('Assertion Guards', () => {
   const baseProof = {
     type: 'DataIntegrityProof',
     cryptosuite: 'eddsa-jcs-2022',
-    verificationMethod: `did:key:${updateKey}`,
+    verificationMethod: `did:key:${updateKey}#${updateKey}`,
     created: '2024-03-06T00:00:00Z',
     proofPurpose: 'assertionMethod',
     proofValue,
@@ -351,7 +352,7 @@ describe('Assertion Guards', () => {
   const verifier = new MockCryptoImplementation(
     {
       verificationMethod: {
-        id: `did:key:${updateKey}`,
+        id: `did:key:${updateKey}#${updateKey}`,
         type: 'Multikey',
         publicKeyMultibase: updateKey,
       },
@@ -409,7 +410,7 @@ describe('Assertion Guards', () => {
   test('throws when verification method cannot be resolved', async () => {
     await expect(
       documentStateIsValid(makeDoc(baseProof), { updateKeys: [updateKey], verifier, resolveVM: async () => null })
-    ).rejects.toThrow(`Verification Method did:key:${updateKey} not found`);
+    ).rejects.toThrow(`Verification Method did:key:${updateKey}#${updateKey} not found`);
   });
 
   test('throws when resolved multikey does not use ed25519 header', async () => {
@@ -448,7 +449,7 @@ describe('Assertion Guards', () => {
     const multikey = multibaseEncode(new Uint8Array([0xec, 0x01, ...new Uint8Array(32)]), MultibaseEncoding.BASE58_BTC);
 
     await expect(deriveNextKeyHash(multikey)).rejects.toThrow(
-      'Invalid next key: Unexpected multikey codec: expected 0xed, got 0xec'
+      'Invalid next key: Unsupported key type for a proof: multicodec 0xec'
     );
   });
 

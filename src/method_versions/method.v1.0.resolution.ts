@@ -1,6 +1,7 @@
 import { isDIDResolutionError } from '@interop/data-integrity-core';
 import { assertDefinedParameters, documentStateIsValid, newKeysAreInNextKeys, scidIsFromHash } from '../assertions.js';
 import { DEFAULT_TTL_SECONDS, PLACEHOLDER } from '../constants.js';
+import { entryHasPostQuantumProof, requirePermittedKey } from '../cryptosuites.js';
 import { findVerificationMethod } from '../did-document.js';
 import type {
   DIDDoc,
@@ -29,7 +30,14 @@ import {
   validateWitnessParameter,
 } from '../witness.js';
 import { applyEntryToMeta } from './method.v1.0.meta.js';
-import { type MethodProfile, type ParsedStateId, WEBVH_PROFILE } from './profile.js';
+import {
+  findMethodVersion,
+  lowersMethodVersion,
+  type MethodProfile,
+  type MethodVersion,
+  type ParsedStateId,
+  WEBVH_PROFILE,
+} from './profile.js';
 
 // The default VM resolver lives above this module (`vm-resolver.ts` needs full
 // log resolution), so the method layer injects it via options.
@@ -55,6 +63,8 @@ interface RequiredWitnessCheck {
   targetVersionId: string;
   targetVersionNumber: number;
   witness: WitnessParameter;
+  /** The method version in effect for the target entry. */
+  methodVersion: MethodVersion;
 }
 
 interface ResolutionSnapshot {
@@ -75,6 +85,10 @@ interface ResolverContext {
   snapshots: ResolutionSnapshot[];
   requiredWitnessChecks: RequiredWitnessCheck[];
   didIdMatched: boolean;
+  /** The method version in effect for the entry being processed. */
+  methodVersion: MethodVersion;
+  /** Whether a processed entry had a proof that uses a post-quantum cryptosuite. */
+  postQuantumProofSeen: boolean;
 }
 
 interface ParsedResolutionEntryContext {
@@ -146,8 +160,7 @@ export async function traverseV1Log(
   if (selectorError) {
     throw new Error(selectorError.detail);
   }
-  assertSupportedLog(log, profileOf(options));
-  const resolverContext = createInitialResolverContext(profileOf(options));
+  const resolverContext = createInitialResolverContext(log, profileOf(options));
   const hasExplicitHistoricalSelector =
     options.versionNumber !== undefined ||
     options.versionId !== undefined ||
@@ -307,11 +320,17 @@ const processResolvedLogEntries = async ({
     // A later entry's `method` is read before anything else in it. An entry
     // of a version this code does not implement cannot be judged by these
     // rules, so no other check may report on it first. A value that is not
-    // a string is left to the parameter type check.
+    // a string is left to the parameter type check. An entry that raises the
+    // version is itself processed under the new version.
     if (entryIndex > 0) {
       const method: unknown = logEntries[entryIndex]?.parameters?.method;
-      if (typeof method === 'string' && method !== profile.method) {
-        throw profile.unsupportedMethodError(method, entryIndex + 1);
+      if (typeof method === 'string') {
+        const current = resolverContext.methodVersion;
+        const declared = findMethodVersion(profile, method);
+        if (!declared || lowersMethodVersion(profile, current, declared)) {
+          throw profile.unsupportedMethodError(method, entryIndex + 1, current.method);
+        }
+        resolverContext.methodVersion = declared;
       }
     }
 
@@ -320,6 +339,7 @@ const processResolvedLogEntries = async ({
       expectedVersionNumber: entryIndex + 1,
       previousVersionTime: resolverContext.previousVersionTime,
       profile,
+      method: resolverContext.methodVersion.method,
     });
     const {
       entry: { versionId, versionTime, parameters },
@@ -343,12 +363,31 @@ const processResolvedLogEntries = async ({
             options,
           });
 
+    // Every update key an entry lists must be of a type the method version
+    // in effect permits, with or without pre-rotation.
+    if (Array.isArray(parameters.updateKeys)) {
+      for (const key of parameters.updateKeys) {
+        requirePermittedKey(key, resolverContext.methodVersion);
+      }
+    }
+
+    // Once an entry has a post-quantum proof, every later entry must have
+    // one. The rule covers log-entry proofs, not witness proofs.
+    const hasPostQuantumProof = entryHasPostQuantumProof(logEntries[entryIndex]);
+    if (resolverContext.postQuantumProofSeen && !hasPostQuantumProof) {
+      throw new Error(
+        `version '${versionNumber}' has no post-quantum proof; every entry after one with a post-quantum proof must have one`
+      );
+    }
+    resolverContext.postQuantumProofSeen ||= hasPostQuantumProof;
+
     const requiredWitness = getRequiredWitnessForEntry(previousWitness, parameters, resolverContext.meta.witness);
     if (requiredWitness) {
       resolverContext.requiredWitnessChecks.push({
         targetVersionId: resolverContext.meta.versionId,
         targetVersionNumber: versionNumber,
         witness: requiredWitness,
+        methodVersion: resolverContext.methodVersion,
       });
     }
 
@@ -502,8 +541,7 @@ export const resolveWitnessCandidateRequirement = async (
   candidateLog: DIDLog,
   options: InternalResolutionOptions
 ): Promise<WitnessParameter | undefined> => {
-  assertSupportedLog(candidateLog, profileOf(options));
-  const resolverContext = createInitialResolverContext(profileOf(options));
+  const resolverContext = createInitialResolverContext(candidateLog, profileOf(options));
   await processResolvedLogEntries({ resolverContext, logEntries: candidateLog, options });
   const { lastValidSnapshot } = resolverContext;
   if (!lastValidSnapshot) {
@@ -529,18 +567,23 @@ const assertHashChain = (recomputedHash: string, entryHash: string, versionId: s
   }
 };
 
-const assertSupportedLog = (log: DIDLog, profile: MethodProfile): void => {
+/** The method version the first entry of `log` declares; throws when `profile` does not accept it. */
+const firstEntryMethodVersion = (log: DIDLog, profile: MethodProfile): MethodVersion => {
   if (log.length === 0) {
     throw new Error(`Log identity binding check failed: no entries to process`);
   }
   const protocol = log[0]?.parameters?.method;
-  if (protocol !== profile.method) {
+  const version = findMethodVersion(profile, protocol);
+  if (!version) {
     throw profile.unsupportedMethodError(protocol);
   }
+  return version;
 };
 
-const createInitialResolverContext = (profile: MethodProfile): ResolverContext => {
+const createInitialResolverContext = (log: DIDLog, profile: MethodProfile): ResolverContext => {
   return {
+    methodVersion: firstEntryMethodVersion(log, profile),
+    postQuantumProofSeen: false,
     meta: {
       versionId: '',
       versionTime: '',
@@ -571,15 +614,18 @@ const validateAndParseLogEntry = ({
   expectedVersionNumber,
   previousVersionTime,
   profile,
+  method,
 }: {
   entry: DIDLogEntry;
   expectedVersionNumber: number;
   previousVersionTime: Date | undefined;
   profile: MethodProfile;
+  /** The method version in effect for the entry, named in errors. */
+  method: string;
 }): ParsedResolutionEntryContext => {
   const { versionId, versionTime } = entry;
   const { version, versionNumber, entryHash } = parseAndValidateVersionId(versionId, expectedVersionNumber);
-  assertDefinedParameters(entry.parameters, version, profile);
+  assertDefinedParameters(entry.parameters, version, { ...profile, method });
 
   if (!versionTime) {
     throw new Error(`version '${version}' is missing versionTime`);
@@ -634,7 +680,7 @@ const processV1GenesisEntry = async ({
   if (options.scid && options.scid !== resolverContext.meta.scid) {
     throw new Error(`SCID in DID '${options.scid}' does not match SCID in log '${resolverContext.meta.scid}'`);
   }
-  validateWitnessParameter(resolverContext.meta.witness);
+  validateWitnessParameter(resolverContext.meta.witness, resolverContext.methodVersion);
 
   // Optimized: Use efficient object manipulation instead of JSON stringify/parse
   const logEntry = {
@@ -668,6 +714,7 @@ const processV1GenesisEntry = async ({
       updateKeys: resolverContext.meta.updateKeys,
       verifier: options.verifier,
       resolveVM: requireResolveVM(options),
+      methodVersion: resolverContext.methodVersion,
     }
   );
   if (!verified) {
@@ -760,19 +807,25 @@ const processV1SubsequentEntry = async ({
     updateKeys: keys,
     verifier: options.verifier,
     resolveVM: requireResolveVM(options),
+    methodVersion: resolverContext.methodVersion,
   });
   if (!verified) {
     throw new Error(`version ${resolverContext.meta.versionId} failed verification of the proof.`);
   }
 
   if (resolverContext.meta.prerotation) {
-    await newKeysAreInNextKeys(parameters.updateKeys ?? [], resolverContext.meta.nextKeyHashes ?? []);
+    await newKeysAreInNextKeys(
+      parameters.updateKeys ?? [],
+      resolverContext.meta.nextKeyHashes ?? [],
+      resolverContext.methodVersion
+    );
   }
 
   resolverContext.meta = applyEntryToMeta(sourceEntry, resolverContext.meta);
-  // An inherited witness parameter was validated at the entry that set it.
+  // An inherited witness parameter was validated at the entry that set it,
+  // under the method version in effect there.
   if ('witness' in parameters) {
-    validateWitnessParameter(resolverContext.meta.witness);
+    validateWitnessParameter(resolverContext.meta.witness, resolverContext.methodVersion);
   }
 
   return sourceEntry.state;
@@ -856,6 +909,7 @@ const enforceRequiredWitnessChecks = async ({
       resolveVM: requireResolveVM(options),
       threshold,
       proofVerificationCache,
+      cryptosuites: check.methodVersion.cryptosuites,
     });
 
     if (approvals < threshold) {

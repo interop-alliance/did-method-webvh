@@ -8,7 +8,14 @@
  * imports no method-specific constant or parser itself.
  */
 import { DIDResolutionError } from '@interop/data-integrity-core';
-import { METHOD_PROTOCOL_V1_0, VH_METHOD_PROTOCOL_V1_0 } from '../constants.js';
+import { METHOD_PROTOCOL_V1_0, METHOD_PROTOCOL_V1_1, VH_METHOD_PROTOCOL_V1_0 } from '../constants.js';
+import {
+  ALL_CRYPTOSUITES,
+  DEFAULT_CRYPTOSUITES,
+  entryHasPostQuantumProof,
+  type PermittedCryptosuites,
+} from '../cryptosuites.js';
+import type { DIDLog } from '../interfaces.js';
 import { parseDidWebvhIdentifier } from '../utils/did-identifier.js';
 import { parseDidVhIdentifier } from '../utils/did-vh-identifier.js';
 
@@ -23,9 +30,20 @@ export interface ParsedStateId {
   paths?: string[];
 }
 
+/** The rules of one `method` parameter value. */
+export interface MethodVersion extends PermittedCryptosuites {
+  /** Whether a key must not sign more than one of an entry's proofs. */
+  uniqueProofKeys: boolean;
+}
+
 export interface MethodProfile {
-  /** The `method` parameter value a log of this method declares. */
+  /** The `method` parameter value `createDID` writes by default. */
   method: string;
+  /**
+   * The `method` values a log of this method may declare, lowest version
+   * first. A later entry may raise the version and must not lower it.
+   */
+  versions: readonly MethodVersion[];
   /**
    * Parses and validates an entry's `state.id`. `allowScidPlaceholder`
    * accepts the `{SCID}` creation-template form.
@@ -46,28 +64,45 @@ export interface MethodProfile {
   /** Whether every entry must declare `nextKeyHashes` while pre-rotation is active. */
   prerotationRequiresNextKeyHashes: boolean;
   /**
-   * The error thrown for a `method` value other than this profile's.
-   * `versionNumber` is set when a later entry declares it, and absent for
-   * the first entry.
+   * The error thrown for a `method` value this profile does not accept: one
+   * not in `versions`, or a later entry's value lower than `current`, the
+   * value in effect. `versionNumber` and `current` are set when a later
+   * entry declares it, and absent for the first entry.
    */
-  unsupportedMethodError(method: unknown, versionNumber?: number): Error;
+  unsupportedMethodError(method: unknown, versionNumber?: number, current?: string): Error;
 }
+
+/** The did:webvh 1.0 rules, the default wherever a caller names no method version. */
+export const WEBVH_VERSION_1_0: MethodVersion = {
+  method: METHOD_PROTOCOL_V1_0,
+  cryptosuites: DEFAULT_CRYPTOSUITES,
+  uniqueProofKeys: false,
+};
+
+const WEBVH_VERSIONS: readonly MethodVersion[] = [
+  WEBVH_VERSION_1_0,
+  { method: METHOD_PROTOCOL_V1_1, cryptosuites: ALL_CRYPTOSUITES, uniqueProofKeys: true },
+];
 
 export const WEBVH_PROFILE: MethodProfile = {
   method: METHOD_PROTOCOL_V1_0,
+  versions: WEBVH_VERSIONS,
   parseStateId: parseDidWebvhIdentifier,
   hasLocation: true,
   allowNullParameters: true,
   wholeSecondVersionTime: false,
   emptyUpdateKeysEndLog: false,
   prerotationRequiresNextKeyHashes: false,
-  unsupportedMethodError: (method, versionNumber) =>
-    versionNumber === undefined
-      ? new Error(`'${method}' is not a supported method version.`)
-      : new Error(
-          `version '${versionNumber}' has unsupported or downgraded method '${method}'; ` +
-            `expected '${METHOD_PROTOCOL_V1_0}'`
-        ),
+  unsupportedMethodError: (method, versionNumber, current = METHOD_PROTOCOL_V1_0) => {
+    if (versionNumber === undefined) {
+      return new Error(`'${method}' is not a supported method version.`);
+    }
+    const currentIndex = WEBVH_VERSIONS.findIndex((version) => version.method === current);
+    const expected = WEBVH_VERSIONS.slice(Math.max(currentIndex, 0)).map((version) => `'${version.method}'`);
+    return new Error(
+      `version '${versionNumber}' has unsupported or downgraded method '${method}'; expected ${expected.join(' or ')}`
+    );
+  },
 };
 
 /** A well-formed did:vh `method` value: `did:vh:<major>.<minor>`, no leading zeros. */
@@ -75,6 +110,8 @@ const VH_METHOD_VALUE_PATTERN = /^did:vh:(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 export const VH_PROFILE: MethodProfile = {
   method: VH_METHOD_PROTOCOL_V1_0,
+  // The did:vh 1.0 specification permits only eddsa-jcs-2022.
+  versions: [{ method: VH_METHOD_PROTOCOL_V1_0, cryptosuites: DEFAULT_CRYPTOSUITES, uniqueProofKeys: false }],
   parseStateId: (id, context, options) => ({ scid: parseDidVhIdentifier(id, context, options), locationKey: '' }),
   hasLocation: false,
   allowNullParameters: false,
@@ -94,3 +131,41 @@ export const VH_PROFILE: MethodProfile = {
     return new DIDResolutionError(message, { code: 'featureNotSupported' });
   },
 };
+
+/** The rules of `method` under `profile`, or `undefined` when it does not accept the value. */
+export function findMethodVersion(profile: MethodProfile, method: unknown): MethodVersion | undefined {
+  return profile.versions.find((version) => version.method === method);
+}
+
+/**
+ * The rules `createDID` uses when no `method` option is given: those of
+ * `profile.method`. A profile whose `method` is not among its versions (a
+ * test fixture) gets the rules of its lowest version under that name.
+ */
+export function defaultMethodVersion(profile: MethodProfile): MethodVersion {
+  return findMethodVersion(profile, profile.method) ?? { ...profile.versions[0], method: profile.method };
+}
+
+/** Whether `next` is lower than `current` in `profile`'s version order. */
+export function lowersMethodVersion(profile: MethodProfile, current: MethodVersion, next: MethodVersion): boolean {
+  return profile.versions.indexOf(next) < profile.versions.indexOf(current);
+}
+
+/**
+ * The rules in effect after the last entry of `log`: those of the last
+ * `method` value an entry declares. Throws when that value is not one
+ * `profile` accepts.
+ */
+export function methodVersionOfLog(log: DIDLog, profile: MethodProfile): MethodVersion {
+  const declared = log.findLast((entry) => typeof entry.parameters?.method === 'string')?.parameters.method;
+  const version = findMethodVersion(profile, declared);
+  if (!version) {
+    throw profile.unsupportedMethodError(declared);
+  }
+  return version;
+}
+
+/** Whether any entry of `log` has a proof that uses a post-quantum cryptosuite. */
+export function logHasPostQuantumProof(log: DIDLog): boolean {
+  return log.some(entryHasPostQuantumProof);
+}

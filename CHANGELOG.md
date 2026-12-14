@@ -5,18 +5,87 @@
 ### Added
 
 - ML-DSA-44, -65 and -87 Multikey verification methods in did:webvh and
-  did:vh documents, covered by tests and README guidance. Keys come from
-  `@interop/mldsa-multikey` (new devDependency). Log entry and witness
-  proofs stay Ed25519.
+  did:vh documents, covered by tests and README guidance.
+- `did:webvh:1.1` method version, following the open spec PR
+  decentralized-identity/didwebvh#324. It may change before the PR merges.
+  - Log entry and witness proofs may use `mldsa44-jcs-2024`,
+    `mldsa65-jcs-2024` and `mldsa87-jcs-2024` (ML-DSA-44 / ML-DSA-65 /
+    ML-DSA-87 keys, base64url multikeys; `proofValue` written as base64url)
+    besides `eddsa-jcs-2022`. A proof's cryptosuite must match its key type.
+  - Once an entry has a post-quantum proof, every later entry must have one.
+  - A key must not sign more than one proof of a 1.1 entry.
+  - A later entry may raise `method` from 1.0 to 1.1 and is verified under
+    1.1. Lowering is rejected.
+  - `createDID` accepts `method: 'did:webvh:1.1'`. `updateDID` gains a
+    `method` option to raise the version. `createDID` still writes
+    `did:webvh:1.0` by default.
+  - Authoring refuses ML-DSA signers, update keys and witnesses under 1.0
+    and under did:vh, and a non-post-quantum signer after a
+    post-quantum proof.
+  - Without pre-rotation, `createDID` and `updateDID` refuse an entry that
+    leaves no ML-DSA key in `updateKeys` once the next entry needs a
+    post-quantum proof. Emptying `updateKeys` and deactivation are exempt.
+  - Resolution rejects an entry whose `updateKeys` lists a key of a type
+    the method version does not permit, with or without pre-rotation. A 1.0
+    or did:vh entry cannot list an ML-DSA key.
+- `createSigningInput(document, proof)`, the signing input by cryptosuite.
+  The ML-DSA input comes from `@interop/mldsa-signature`.
+- `METHOD_PROTOCOL_V1_0` and `METHOD_PROTOCOL_V1_1` exported from the
+  package root.
+- `KeyAlgorithm` type. `Verifier.verify` (and `AbstractCrypto.verify`) take
+  an optional fourth `algorithm` argument, which the resolver always passes.
+  `defaultWebvhLogVerifier` verifies ML-DSA through `@interop/mldsa-multikey`.
+- `verifyEntryProofs` takes an optional `cryptosuites` list (default
+  `eddsa-jcs-2022` only).
+- Test vectors in `test/vectors/`: 1.1 logs signed with ML-DSA-44 and with
+  ML-DSA-65, a 1.0 log raised to 1.1, and a 1.1 log with an ML-DSA witness.
+  `test/vectors/generate.ts` regenerates them.
 
 ### Fixed
 
+- A log entry `proof` that is a string, or a proof that is not an object
+  or lacks a string `verificationMethod`, is rejected with a descriptive
+  error instead of a `TypeError`.
 - The private-key guard on DID documents also rejects `secretSeedMultibase`
   (the ML-DSA Multikey secret), previously only `secretKeyMultibase`.
   `VerificationMethod` gains an optional `secretSeedMultibase` field.
+- The private-key guard covers every document option `createDID` and
+  `updateDID` are given. Before, `services` passed beside
+  `verificationMethods` was not checked. `@context` values are not scanned,
+  and `updateDID` does not scan state carried forward from the prior entry.
 
 ### Changed
 
+- Breaking: `engines.node` is `>=24` (was `>=22`), as
+  `@interop/mldsa-multikey` requires.
+- Breaking: the `@interop/data-integrity-core` peer range is `^8.15.0` (was
+  `^8.10.0`), for its ML-DSA multikey decoding.
+- New runtime dependencies `@interop/mldsa-signature` and
+  `@interop/mldsa-multikey` (previously a devDependency).
+- `DataIntegrityCryptosuite` includes the three ML-DSA suites.
+- `createDataIntegrityProofTemplate` takes the cryptosuite from the key type
+  of a `did:key` verification method, and throws for a `did:key` of a key
+  type no suite signs with (X25519, P-256 and so on). Other ids
+  and undecodable keys keep `eddsa-jcs-2022`. `signerFromExternalKey` and
+  `signerFromDidKeySigner` sign the input of that suite and encode an
+  ML-DSA signature as base64url. `signerFromDidKeySigner` accepts base64url
+  did:key ids.
+- ML-DSA proofs name `did:key:<multikey>#vm` (w3c-ccg/did-key-spec#78).
+  `AbstractCrypto.getVerificationMethodId` and `signerFromExternalKey`
+  write it for ML-DSA keys. `signerFromDidKeySigner` accepts the `#vm` id of
+  an `@interop/mldsa-multikey` `didKeySigner()`. Ed25519 keeps
+  `did:key:<multikey>#<multikey>`.
+- Breaking: a log entry or witness proof's `did:key` verification method
+  must be `did:key:<multikey>#<multikey>`, or `did:key:<multikey>#vm` for a
+  base64url multikey. A fragmentless `did:key`, `#vm` on a base58btc key
+  and any other fragment are rejected, under every method version and for
+  did:vh. The two accepted forms of one key are one key for the
+  one-key-one-proof rule and for witness counting.
+- A `proofValue` is read in base58btc (`z`) or base64url (`u`) for every
+  cryptosuite and method version, in log entry and witness proofs. Writers
+  keep `z` for `eddsa-jcs-2022` and `u` for the ML-DSA suites.
+- `deriveNextKeyHash` accepts ML-DSA-44, ML-DSA-65 and ML-DSA-87 keys. A key
+  type no cryptosuite signs with now fails with "Unsupported key type for a proof".
 - Behavior change: resolution rejects a log entry that moves the DID unless
   its document lists the previous entry's `state.id` in `alsoKnownAs`
   (spec PR decentralized-identity/didwebvh#307). `updateDID` has added

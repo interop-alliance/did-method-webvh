@@ -1,4 +1,5 @@
 import type { IProblemDetails } from '@interop/data-integrity-core';
+import type { MldsaAlgorithm } from '@interop/mldsa-multikey';
 
 export type DataIntegrityProofPurpose =
   | 'authentication'
@@ -12,7 +13,15 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
 export type JsonObject = { [key: string]: JsonValue };
 
 export type DataIntegrityProofType = 'DataIntegrityProof';
-export type DataIntegrityCryptosuite = 'eddsa-jcs-2022';
+/**
+ * The cryptosuites of did:webvh log-entry and witness proofs. `eddsa-jcs-2022`
+ * is the only one did:webvh 1.0 and did:vh permit; did:webvh 1.1 adds the two
+ * ML-DSA suites.
+ */
+export type DataIntegrityCryptosuite = 'eddsa-jcs-2022' | 'mldsa44-jcs-2024' | 'mldsa65-jcs-2024' | 'mldsa87-jcs-2024';
+
+/** The key algorithm of a proof's signing key, as passed to {@link Verifier.verify}. */
+export type KeyAlgorithm = 'Ed25519' | MldsaAlgorithm;
 
 export interface DataIntegrityProofTemplate {
   id?: string;
@@ -40,7 +49,13 @@ export interface Signer<TDocument = SignableDocument> {
 }
 
 export interface Verifier {
-  verify(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): Promise<boolean>;
+  /**
+   * Verifies `signature` over `message` with the raw `publicKey` (multicodec
+   * header stripped). `algorithm` names the key type and is always passed by
+   * this library. A verifier that only handles Ed25519 can ignore it, but
+   * then fails every ML-DSA proof.
+   */
+  verify(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array, algorithm?: KeyAlgorithm): Promise<boolean>;
 }
 
 /**
@@ -158,7 +173,7 @@ export interface WitnessEntry {
 
 export interface ParsedDidKeyVerificationMethod {
   did: string;
-  fragment?: string;
+  fragment: string;
   keyMultibase: string;
 }
 
@@ -231,7 +246,11 @@ export type CreateDIDResult = DIDOperationResult;
 export type UpdateDIDResult = DIDOperationResult;
 
 export interface CreateDIDInterface {
-  /** Method spec version to create under; only `did:webvh:1.0` is supported. */
+  /**
+   * The `method` parameter value of the first entry. did:webvh accepts
+   * `did:webvh:1.0` (the default) and `did:webvh:1.1`, which permits ML-DSA
+   * keys and proofs. did:vh accepts only `did:vh:1.0`.
+   */
   method?: string;
   address?: string;
   signer: Signer;
@@ -292,6 +311,13 @@ export interface CreateDIDInterface {
 export interface UpdateDIDInterface {
   log: DIDLog;
   signer: Signer;
+  /**
+   * Raises the log's `method` version, for example from `did:webvh:1.0` to
+   * `did:webvh:1.1`. The new entry is written and verified under it. The
+   * value in effect may be passed and changes nothing. A lower version
+   * throws.
+   */
+  method?: string;
   /**
    * The complete proposed next DID document. When supplied it replaces the
    * prior state outright -- nothing is merged, so anything omitted here is

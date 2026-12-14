@@ -7,6 +7,11 @@ export const BASE_CONTEXT = ['https://www.w3.org/ns/did/v1', 'https://w3id.org/s
 export const METHOD_VERSION_1_0 = '1.0';
 export const METHOD_PROTOCOL_V1_0 = `did:${METHOD}:${METHOD_VERSION_1_0}`;
 
+// Version 1.1 adds the ML-DSA cryptosuites (open spec PR
+// decentralized-identity/didwebvh#324).
+export const METHOD_VERSION_1_1 = '1.1';
+export const METHOD_PROTOCOL_V1_1 = `did:${METHOD}:${METHOD_VERSION_1_1}`;
+
 // did:vh shares the v1.0 log format and differs in the DID syntax.
 export const VH_METHOD = 'vh';
 export const VH_METHOD_PROTOCOL_V1_0 = `did:${VH_METHOD}:${METHOD_VERSION_1_0}`;

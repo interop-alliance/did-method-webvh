@@ -17,7 +17,10 @@ features in a variety of projects.
 
 The `@interop/did-method-webvh` implementation of the [
 `did:webvh`]('https://identity.foundation/didwebvh/') specification aims to be
-compatible with the `did:webvh` v1.0 specification.
+compatible with the `did:webvh` v1.0 specification. It also implements
+`did:webvh:1.1`, which adds ML-DSA (post-quantum) proofs. That version follows
+an open specification pull request and may change. See
+[did:webvh 1.1 and ML-DSA proofs](#didwebvh-11-and-ml-dsa-proofs).
 
 ## Examples
 
@@ -32,7 +35,7 @@ library:
 
 ## Prerequisites
 
-Node.js >= 20.19
+Node.js >= 24
 
 ## Install dependencies
 
@@ -219,8 +222,10 @@ is rejected. A `ttl` must be a JSON integer from 0 to 2^31 - 1 (the RFC 2181
 range the specification cites); 0 means the DID should not be cached.
 
 Only `{}` (or `null`) disables witnessing. Any other `witness` value must have
-a non-empty `witnesses` array of distinct Ed25519 `did:key` DIDs and a
-`threshold` from 1 to the number of witnesses, or resolution fails.
+a non-empty `witnesses` array of distinct `did:key` DIDs and a `threshold`
+from 1 to the number of witnesses, or resolution fails. The witness keys must
+be Ed25519 under `did:webvh:1.0`, and Ed25519, ML-DSA-44, ML-DSA-65 or
+ML-DSA-87 under `did:webvh:1.1`.
 `createDID` and `updateDID` write `{}` when the witness input has no
 witnesses.
 
@@ -280,6 +285,158 @@ a retrieval failure is `invalidDid`.
 
 `signWitnessProofEntry` requires `witnessProofs` and does not fetch the
 witness file.
+
+## did:webvh 1.1 and ML-DSA proofs
+
+`did:webvh:1.1` follows the open specification pull request
+[decentralized-identity/didwebvh#324](https://github.com/decentralized-identity/didwebvh/pull/324).
+It is not part of a published specification yet, and its rules may change
+before it is. `createDID` still writes `did:webvh:1.0` unless asked for 1.1.
+
+Version 1.1 permits four cryptosuites for log entry proofs and witness
+proofs. A proof's cryptosuite has to be the one for its signing key's type.
+A `proofValue` is read in either base58btc (`z`) or base64url (`u`), under
+every method version and for did:vh too. The `proofValue` column is the
+encoding written.
+
+In practice an ML-DSA `proofValue` has to be base64url. The base58 decoder
+(`@scure/base`) refuses input longer than 4096 characters, and an ML-DSA-65
+or ML-DSA-87 signature in base58 is longer than that.
+
+| Cryptosuite        | Key type  | Multikey prefix | `proofValue` | Post-quantum |
+| ------------------ | --------- | --------------- | ------------ | ------------ |
+| `eddsa-jcs-2022`   | Ed25519   | `z6Mk`          | base58btc    | No           |
+| `mldsa44-jcs-2024` | ML-DSA-44 | `ukC`           | base64url    | Yes          |
+| `mldsa65-jcs-2024` | ML-DSA-65 | `ukS`           | base64url    | Yes          |
+| `mldsa87-jcs-2024` | ML-DSA-87 | `uki`           | base64url    | Yes          |
+
+All three ML-DSA parameter sets are supported for log entry proofs, update
+keys, pre-rotation, signers and witnesses.
+`did:webvh:1.0` permits only `eddsa-jcs-2022` and Ed25519 keys, and so does
+`did:vh`.
+
+A proof's `verificationMethod` is a `did:key` DID URL, and the key is always
+the one in the DID. Two forms are accepted:
+
+- `did:key:<multikey>#<multikey>`, for any key type.
+- `did:key:<multikey>#vm`, for a base64url (`u`) multikey, that is an ML-DSA
+  key. This form follows
+  [w3c-ccg/did-key-spec#78](https://github.com/w3c-ccg/did-key-spec/pull/78)
+  and is ahead of the text of didwebvh#324, which uses the first form.
+
+The library writes `#vm` for ML-DSA keys and `#<multikey>` for Ed25519 keys.
+A fragmentless `did:key:<multikey>`, `#vm` on an Ed25519 key and any other
+fragment are rejected, for log entry proofs and witness proofs alike. The
+two forms of one key are the same key: under 1.1 they cannot both sign one
+entry, and a witness that signs in both forms is counted once.
+
+Other rules of 1.1:
+
+- A later entry may raise `method` from 1.0 to 1.1. An entry that lowers it
+  is rejected. The entry that raises it is verified under 1.1.
+- An entry's `proof` array may hold proofs from several keys, such as one
+  Ed25519 and one ML-DSA proof. Under 1.1 a key must not sign more than one
+  of an entry's proofs.
+- Once an entry has a post-quantum proof, every later entry must have one.
+  This applies to log entry proofs, not to witness proofs. Keep a
+  post-quantum key in `updateKeys` (and, with pre-rotation, the hash of one
+  in `nextKeyHashes`), or the DID can no longer be updated. Without
+  pre-rotation, `createDID` and `updateDID` refuse an entry that leaves no
+  ML-DSA key in `updateKeys` once the rule applies to the next entry. An
+  entry that empties `updateKeys`, and a deactivation, are exempt. With
+  pre-rotation only hashes are committed, so the library cannot check them.
+- `nextKeyHashes` are derived from the multikey exactly as it appears in
+  `updateKeys`. `deriveNextKeyHash` has no method version, so it accepts
+  Ed25519, ML-DSA-44, ML-DSA-65 and ML-DSA-87 keys. Only a 1.1 log can reveal
+  an ML-DSA key: a 1.0 or did:vh entry that lists one in `updateKeys` is
+  rejected.
+
+### Signing with an ML-DSA key
+
+Use an `@interop/mldsa-multikey` key pair through `signerFromExternalKey`,
+or pass its `didKeySigner()`, whose id ends in `#vm`, to
+`signerFromDidKeySigner`.
+
+```ts
+import { generate } from '@interop/mldsa-multikey';
+import { createDID, signerFromExternalKey } from '@interop/did-method-webvh';
+
+const keyPair = await generate({ algorithm: 'ML-DSA-44' });
+const signer = signerFromExternalKey({
+  publicKeyMultibase: keyPair.publicKeyMultibase,
+  sign: keyPair.didKeySigner().sign,
+});
+
+const { did, log } = await createDID({
+  address: 'example.com',
+  method: 'did:webvh:1.1',
+  signer,
+  updateKeys: [keyPair.publicKeyMultibase],
+  verificationMethods: [{ type: 'Multikey', publicKeyMultibase: keyPair.publicKeyMultibase }],
+});
+```
+
+The proof template takes its cryptosuite from the signer's `did:key`, and
+`signerFromExternalKey` signs the input of that suite and encodes the
+signature in base64url. A custom `Signer` (an `AbstractCrypto` subclass, for
+example) gets the bytes to sign from `createSigningInput(document, proof)`.
+For ML-DSA they come from `@interop/mldsa-signature`.
+
+`createDID`, `updateDID` and `deactivateDID` refuse early, with a descriptive
+error, an ML-DSA signer, update key or witness under 1.0, and a signer that is not post-quantum after a post-quantum proof.
+
+### Upgrading a 1.0 DID
+
+Under 1.0 the keys that authorize an entry are Ed25519, so moving to ML-DSA
+takes two entries.
+
+```ts
+// 1. Raise the method, signed by an authorized Ed25519 key, and introduce the
+//    ML-DSA key. Without pre-rotation, add it to updateKeys:
+const upgraded = await updateDID({
+  log,
+  signer: ed25519Signer,
+  method: 'did:webvh:1.1',
+  updateKeys: [ed25519Multikey, keyPair.publicKeyMultibase],
+});
+// With pre-rotation, commit to it instead:
+//   updateKeys: [nextEd25519Multikey],
+//   nextKeyHashes: [await deriveNextKeyHash(keyPair.publicKeyMultibase)],
+
+// 2. Sign the next entry with the ML-DSA key.
+const rotated = await updateDID({
+  log: upgraded.log,
+  signer: mldsaSigner,
+  updateKeys: [keyPair.publicKeyMultibase],
+});
+```
+
+A witness list with ML-DSA witnesses can be set in the upgrading entry or
+any later one. `signWitnessProofEntry` signs with an ML-DSA witness signer
+built the same way.
+
+The library signs each entry with one signer. A proof set is resolved, but
+`createDID` and `updateDID` do not write one.
+
+### Verifier
+
+`Verifier.verify(signature, message, publicKey, algorithm?)` receives the key
+algorithm as a fourth argument: `'Ed25519'`, `'ML-DSA-44'`, `'ML-DSA-65'` or
+`'ML-DSA-87'`.
+The resolver always passes it. `defaultWebvhLogVerifier` verifies Ed25519
+with `@noble/curves`, as before, and ML-DSA with `@interop/mldsa-multikey`. A
+custom verifier that ignores the argument keeps working for Ed25519 logs and
+fails every ML-DSA proof.
+
+### Size
+
+ML-DSA keys and signatures are large. A multikey is about 1,750 characters
+(ML-DSA-44), 2,600 (ML-DSA-65) or 3,460 (ML-DSA-87), and a proof's
+`verificationMethod` holds it once (`#vm`) or twice (`#<multikey>`). An ML-DSA proof adds about 7 KB
+(ML-DSA-44), 10 KB (ML-DSA-65) or 13 KB (ML-DSA-87) to
+`did.jsonl` or `did-witness.json`, against a few hundred bytes for an Ed25519
+proof. Each ML-DSA key in `updateKeys` adds its multikey again. The 5 MiB
+limit on fetched files therefore allows a few hundred ML-DSA-signed entries.
 
 ## did:vh
 
@@ -365,6 +522,9 @@ implemented.
 
 ### Rules that differ from did:webvh
 
+- Proofs use only `eddsa-jcs-2022`, and update keys and witnesses are
+  Ed25519. The did:vh 1.0 specification permits nothing else, so the ML-DSA
+  suites of `did:webvh:1.1` are rejected.
 - `versionTime` is in whole seconds.
 - The `portable` parameter and a JSON `null` parameter value are refused.
   No did:vh result carries a `portable` member in its metadata.
@@ -547,14 +707,18 @@ await createDID({
 
 The multibase value is about 1.7k to 3.5k characters, so the log grows by that
 much for each key. `secretSeedMultibase` (like `secretKeyMultibase`) is
-rejected anywhere in a DID document. Log entry proofs and witness proofs
-remain Ed25519 with `eddsa-jcs-2022`, as did:webvh v1.0 specifies.
+rejected anywhere in a DID document. The key types a DID document may carry
+do not depend on the method version. Signing log entries and witness proofs
+with ML-DSA keys requires `did:webvh:1.1`; see
+[did:webvh 1.1 and ML-DSA proofs](#didwebvh-11-and-ml-dsa-proofs).
 
 -
 `updateDID(options: UpdateDIDInterface): Promise<{did: string, doc: any, meta: DIDResolutionMeta, log: DIDLog, webDoc?: DIDDoc}>`
 Updates an existing DID.
 Returns `webDoc` when the updated DID document carries a `did:web:` alias in
 `alsoKnownAs`.
+Pass `method: 'did:webvh:1.1'` to raise the method version of a 1.0 log. The
+new entry is written and verified under 1.1. A lower version throws.
 **Authored mode:** pass `didDocument` to supply the complete next DID
 document. It replaces the prior state outright -- nothing is merged, so
 anything omitted is dropped. Every verification method must carry an explicit
@@ -575,8 +739,10 @@ verbatim -- the contract every rotation ceremony relies on.
 
 The `verifier` option on `createDID` / `updateDID` / `resolveDID` /
 `resolveDIDFromLog` / `deactivateDID` defaults to `defaultWebvhLogVerifier`
-(Ed25519 over `@noble/curves`), so you only pass it when bringing your own
-crypto (an `AbstractCrypto` subclass, an HSM-backed verifier, etc.).
+(Ed25519 over `@noble/curves`, ML-DSA over `@interop/mldsa-multikey`), so you
+only pass it when bringing your own crypto (an `AbstractCrypto` subclass, an
+HSM-backed verifier, etc.). See [Verifier](#verifier) for the key algorithm
+argument.
 
 -
 `deactivateDID(options: DeactivateDIDInterface): Promise<{did: string, doc: any, meta: DIDResolutionMeta, log: DIDLog}>`
@@ -619,23 +785,37 @@ a `DIDResolutionError` with code `internalError`.
 
 - `signerFromExternalKey({ publicKeyMultibase, sign }): Signer`
   Builds a `Signer` around an external signing primitive (KMS, HSM, WebCrypto,
-  hardware wallet) whose key is not raw bytes. Prepares the signing input and
-  multibase-encodes the signature, and emits the load-bearing
-  `did:key:<publicKeyMultibase>#<publicKeyMultibase>` verification-method id the
-  resolver requires.
+  hardware wallet) whose key is not raw bytes. Prepares the signing input of
+  the proof's cryptosuite and multibase-encodes the signature (base58btc for
+  Ed25519, base64url for ML-DSA), and emits the load-bearing verification-method
+  id the resolver requires: `did:key:<publicKeyMultibase>#<publicKeyMultibase>`
+  for Ed25519 and `did:key:<publicKeyMultibase>#vm` for ML-DSA. Use it for an
+  `@interop/mldsa-multikey` key pair.
 
 - `signerFromDidKeySigner(signer: ISigner): Signer`
   Builds a `Signer` around a raw-bytes `ISigner` that already carries its own
   `did:key:<publicKeyMultibase>#<publicKeyMultibase>` id (what
-  `Ed25519VerificationKey`'s `didKeySigner()` returns). The id is used
-  verbatim as the verification-method id; any other id shape is refused.
+  `Ed25519VerificationKey`'s `didKeySigner()` returns), or a
+  `did:key:<publicKeyMultibase>#vm` id for an ML-DSA key (what
+  `@interop/mldsa-multikey`'s `didKeySigner()` returns). The id is used
+  verbatim as the verification-method id. Any other id shape is refused.
 
-- `prepareDataForSigning(data: any): Uint8Array`
-  Prepares data for signing.
+- `createSigningInput(document, proof): Promise<Uint8Array>`
+  The bytes a proof signs, by the proof's cryptosuite: `prepareDataForSigning`
+  for `eddsa-jcs-2022`, and the `createVerifyData` output of
+  `@interop/mldsa-signature` for the ML-DSA suites.
+
+- `prepareDataForSigning(document, proof): Promise<Uint8Array>`
+  The `eddsa-jcs-2022` signing input: the SHA-256 hash of the JCS proof
+  options followed by that of the JCS document.
 
 - `createDataIntegrityProofTemplate(options: { verificationMethod: string; created?: string; proofPurpose?: DataIntegrityProofPurpose; id?: string }): DataIntegrityProofTemplate`
   Builds a Data Integrity proof template (type, cryptosuite, verification
-  method, created, and proof purpose) from explicit input values.
+  method, created, and proof purpose) from explicit input values. The
+  cryptosuite follows the key type of a `did:key` verification method, and
+  is `eddsa-jcs-2022` for any other id or an undecodable key. A `did:key` of
+  a key type no suite signs with (X25519, P-256 and so on)
+  throws.
 
 - `signDataIntegrityProof(document, proofTemplate, signer): Promise<DataIntegrityProof>`
   Signs a document against a proof template and returns a complete
@@ -684,9 +864,10 @@ a `DIDResolutionError` with code `internalError`.
   id.
 
 - `deriveNextKeyHash(key: string): Promise<string>`
-  Derives a `nextKeyHashes` entry. Accepts a bare Ed25519 multikey, a
-  `did:key` DID, or a `did:key` verification method id, and throws for
-  anything else. Returns the spec's **bare base58btc** multihash (NOT
+  Derives a `nextKeyHashes` entry. Accepts a bare Ed25519, ML-DSA-44,
+  ML-DSA-65 or ML-DSA-87 multikey, a `did:key` DID, or a `did:key`
+  verification method id, and throws for anything else. It does not know the method version, and
+  a did:webvh 1.0 or did:vh log cannot reveal an ML-DSA key. Returns the spec's **bare base58btc** multihash (NOT
   `z`-prefixed multibase); do not multibase-encode it. The `nextKeyHashes`
   option of `createDID`/`updateDID` and the `nextKeyHashes` parameter of a
   resolved log must hold these derived hashes. A `did:key` or multikey passed

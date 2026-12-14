@@ -10,7 +10,7 @@
  * literal -- this module imports nothing from did-io.
  *
  * History-log proofs are verified with a caller-supplied `verifier`, defaulting
- * to {@link defaultWebvhLogVerifier} (Ed25519 over `@noble/curves`), so the
+ * to {@link defaultWebvhLogVerifier} (Ed25519 and ML-DSA), so the
  * package stays crypto-agnostic for callers who bring their own (an
  * `AbstractCrypto` subclass, an HSM-backed verifier, etc.).
  */
