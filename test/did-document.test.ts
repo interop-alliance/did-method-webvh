@@ -349,16 +349,17 @@ describe('didDocument create pass-through', () => {
     const log = structuredClone(created.log);
     log[0].state.service = [{ id: '#leaked', type: 'Example', serviceEndpoint: { secretKeyMultibase: 'z1' } }];
 
-    // The edit breaks the genesis hash, so only entry preparation is exercised.
-    await expect(
-      updateDID({
-        log,
-        updated: nextSecond(log),
-        signer: createTestSigner(authKey),
-        verifier: createTestVerifier(authKey),
-        updateKeys: [authKey.publicKeyMultibase!],
-      })
-    ).rejects.not.toThrow('private key material');
+    // The edit breaks the genesis hash, so the log would not resolve.
+    // priorMeta skips resolution and leaves entry preparation to run.
+    const updated = await updateDID({
+      log,
+      priorMeta: created.meta,
+      updated: nextSecond(log),
+      signer: createTestSigner(authKey),
+      verifier: createTestVerifier(authKey),
+      updateKeys: [authKey.publicKeyMultibase!],
+    });
+    expect(updated.doc.service).toEqual(log[0].state.service);
   });
 
   test('createDID refuses didDocument combined with an option that replaces part of it', async () => {

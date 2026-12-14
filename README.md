@@ -399,7 +399,9 @@ const upgraded = await updateDID({
   method: 'did:webvh:1.1',
   updateKeys: [ed25519Multikey, keyPair.publicKeyMultibase],
 });
-// With pre-rotation, commit to it instead:
+// With pre-rotation, the log has already committed to nextEd25519Multikey.
+// Sign with that key and commit to the ML-DSA key instead:
+//   signer: nextEd25519Signer,
 //   updateKeys: [nextEd25519Multikey],
 //   nextKeyHashes: [await deriveNextKeyHash(keyPair.publicKeyMultibase)],
 
