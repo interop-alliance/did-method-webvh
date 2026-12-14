@@ -15,8 +15,8 @@ export type JsonObject = { [key: string]: JsonValue };
 export type DataIntegrityProofType = 'DataIntegrityProof';
 /**
  * The cryptosuites of did:webvh log-entry and witness proofs. `eddsa-jcs-2022`
- * is the only one did:webvh 1.0 and did:vh permit; did:webvh 1.1 adds the two
- * ML-DSA suites.
+ * is the only one did:webvh 1.0 permits. did:webvh 1.1 and did:vh 1.0 add the
+ * three ML-DSA suites.
  */
 export type DataIntegrityCryptosuite = 'eddsa-jcs-2022' | 'mldsa44-jcs-2024' | 'mldsa65-jcs-2024' | 'mldsa87-jcs-2024';
 
@@ -249,7 +249,8 @@ export interface CreateDIDInterface {
   /**
    * The `method` parameter value of the first entry. did:webvh accepts
    * `did:webvh:1.0` (the default) and `did:webvh:1.1`, which permits ML-DSA
-   * keys and proofs. did:vh accepts only `did:vh:1.0`.
+   * keys and proofs. did:vh accepts only `did:vh:1.0`, which also permits
+   * them.
    */
   method?: string;
   address?: string;

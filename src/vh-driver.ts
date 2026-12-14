@@ -55,7 +55,7 @@ import { applyVhDidUrl, parseVhDidUrl } from './vh-did-url.js';
  *   JSON array) in `didWitness` when it has one. Returns `undefined` or `null` when
  *   the caller has no log.
  * @param [options.verifier] Verifier for the log's proofs. Defaults to the
- *   package's Ed25519 verifier.
+ *   package's verifier (Ed25519 and ML-DSA).
  * @param [options.fetch] Fetch override for a `src` location. Defaults to
  *   the global `fetch`.
  * @param [options.network] Which network requests a resolution may make.
