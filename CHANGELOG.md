@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.22.2 - TBD
+
+### Changed
+
+- Behavior change: resolution rejects a log entry that moves the DID unless
+  its document lists the previous entry's `state.id` in `alsoKnownAs`
+  (spec PR decentralized-identity/didwebvh#307). `updateDID` has added
+  that alias on a move since 3.5.2. A move entry written by an earlier
+  version lacks it and no longer resolves.
+
 ## 5.22.1 - 2026-12-02
 
 ### Changed
