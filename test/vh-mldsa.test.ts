@@ -168,9 +168,16 @@ describe('did:vh proof rules', () => {
     await expect(resolveDIDFromLog(dropped)).rejects.toThrow(
       "version '2' has no post-quantum proof; every entry after one with a post-quantum proof must have one"
     );
-    const result = await resolveDID('did:vh:unused', { didLog: dropped });
-    expect(rmeta(result).error).toBeDefined();
-    expect(rmeta(result).error).not.toBe('featureNotSupported');
+    // With no selector, resolveDID answers from the last valid entry and warns.
+    const did = genesis[0].state.id as string;
+    const latest = await resolveDID(did, { didLog: dropped });
+    expect(rmeta(latest).error).toBeUndefined();
+    expect(latest.didDocument?.id).toBe(did);
+    expect(latest.didDocumentMetadata?.versionId).toBe(genesis[0].versionId);
+    expect(rmeta(latest).warnings?.[0].code).toBe('invalid-entries');
+    const atRejected = await resolveDID(did, { didLog: dropped, versionNumber: 2 });
+    expect(rmeta(atRejected).error).toBe('invalidDid');
+    expect(atRejected.didDocument).toBeNull();
 
     const kept = await appendEntry({ log: genesis, parameters: {}, signers: [ml.signer] });
     await expect(resolveDIDFromLog(kept)).resolves.toMatchObject({ meta: { versionId: kept[1].versionId } });
