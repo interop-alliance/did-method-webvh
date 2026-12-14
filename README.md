@@ -526,6 +526,30 @@ Pass `didDocument` to author the whole document yourself, writing `{SCID}` or
 relationship options; `additionalContext` and `alsoKnownAsWeb` do compose with
 it.
 
+#### ML-DSA verification methods
+
+DID documents can carry ML-DSA-44, ML-DSA-65 and ML-DSA-87 Multikey
+verification methods, for both did:webvh and did:vh. Generate the key with
+`@interop/mldsa-multikey` and pass only its public export.
+
+```ts
+import { generate } from '@interop/mldsa-multikey';
+
+const keyPair = await generate({ algorithm: 'ML-DSA-65' });
+const { publicKeyMultibase, type } = await keyPair.export({ publicKey: true });
+await createDID({
+  address: 'example.com',
+  signer,
+  updateKeys,
+  verificationMethods: [{ type, publicKeyMultibase, purpose: 'assertionMethod' }],
+});
+```
+
+The multibase value is about 1.7k to 3.5k characters, so the log grows by that
+much for each key. `secretSeedMultibase` (like `secretKeyMultibase`) is
+rejected anywhere in a DID document. Log entry proofs and witness proofs
+remain Ed25519 with `eddsa-jcs-2022`, as did:webvh v1.0 specifies.
+
 -
 `updateDID(options: UpdateDIDInterface): Promise<{did: string, doc: any, meta: DIDResolutionMeta, log: DIDLog, webDoc?: DIDDoc}>`
 Updates an existing DID.

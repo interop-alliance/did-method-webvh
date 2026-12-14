@@ -72,11 +72,15 @@ export function enrichAlsoKnownAs(doc: DIDDoc, did: string, opts: { alsoKnownAsW
   };
 }
 
+/** Property names that carry private key material. */
+const SECRET_PROPERTIES = ['secretKeyMultibase', 'secretSeedMultibase'];
+
 /**
  * Safety guard: rejects private key material before it can reach a DID
  * document. Walks `value` (including any nested objects and arrays, such as a
  * `ConditionalProof2022` `conditionOr` list) and throws if any property named
- * `secretKeyMultibase` is present -- nested material counts, since a
+ * `secretKeyMultibase` (Ed25519 and similar) or `secretSeedMultibase` (ML-DSA
+ * Multikey) is present -- nested material counts, since a
  * verification method type that carries its keys one level down would
  * otherwise be spread into the document untouched by `normalizeVMs`. `path`
  * names the root for the error message.
@@ -94,7 +98,7 @@ export function assertNoPrivateKeyMaterial(value: unknown, path: string): void {
 
   for (const [property, nestedValue] of Object.entries(value)) {
     const propertyPath = `${path}.${property}`;
-    if (property === 'secretKeyMultibase' && nestedValue !== undefined) {
+    if (SECRET_PROPERTIES.includes(property) && nestedValue !== undefined) {
       throw new Error(
         `${propertyPath} contains private key material; private key material must not be included in DID documents`
       );

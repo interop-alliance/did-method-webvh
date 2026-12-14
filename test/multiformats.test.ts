@@ -130,6 +130,8 @@ describe('decodeEd25519Multikey', () => {
 
   test('rejects base64url multibase', () => {
     const base64url = multibaseEncode(multikeyBytes, MultibaseEncoding.BASE64URL_NO_PAD);
-    expect(() => decodeEd25519Multikey(base64url)).toThrow('Invalid multikey: expected a base58btc "z" prefix');
+    expect(() => decodeEd25519Multikey(base64url)).toThrow(
+      'Invalid multikey: codec 0xed must be base58btc ("z") encoded'
+    );
   });
 });
