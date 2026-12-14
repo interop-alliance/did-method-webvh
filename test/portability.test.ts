@@ -177,6 +177,49 @@ describe('Portability', () => {
     expect(resolved.doc?.alsoKnownAs).toContain(originalDid);
   });
 
+  test('Resolution rejects a move whose document omits the prior DID from alsoKnownAs', async () => {
+    const updateResult = await updateDID({
+      log: portableDID.log,
+      updated: nextSecond(portableDID.log),
+      address: 'example.org',
+      signer: createTestSigner(authKey),
+      updateKeys: [authKey.publicKeyMultibase!],
+      verificationMethods: asPublicVerificationMethods(authKey),
+      verifier: testImplementation,
+    });
+    const originalDid = portableDID.log[0].state.id as string;
+
+    const withoutAlias: DIDLog = JSON.parse(JSON.stringify(updateResult.log));
+    delete withoutAlias[1].state.alsoKnownAs;
+    await expect(resolveDIDFromLog(withoutAlias, { verifier: testImplementation })).rejects.toThrow(
+      `must list the prior DID '${originalDid}' in alsoKnownAs`
+    );
+
+    const otherAlias: DIDLog = JSON.parse(JSON.stringify(updateResult.log));
+    otherAlias[1].state.alsoKnownAs = ['did:web:example.org'];
+    await expect(resolveDIDFromLog(otherAlias, { verifier: testImplementation })).rejects.toThrow(
+      `must list the prior DID '${originalDid}' in alsoKnownAs`
+    );
+  });
+
+  test('Resolution rejects a move in the entry that sets portable: false', async () => {
+    const updateResult = await updateDID({
+      log: portableDID.log,
+      updated: nextSecond(portableDID.log),
+      address: 'example.org',
+      signer: createTestSigner(authKey),
+      updateKeys: [authKey.publicKeyMultibase!],
+      verificationMethods: asPublicVerificationMethods(authKey),
+      verifier: testImplementation,
+    });
+
+    const tamperedLog: DIDLog = JSON.parse(JSON.stringify(updateResult.log));
+    tamperedLog[1].parameters.portable = false;
+    await expect(resolveDIDFromLog(tamperedLog, { verifier: testImplementation })).rejects.toThrow(
+      'Cannot move DID: portability is disabled'
+    );
+  });
+
   test('Non-portable DID rejects a move to a new domain', async () => {
     await expect(
       updateDID({

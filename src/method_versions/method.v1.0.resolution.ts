@@ -727,6 +727,14 @@ const processV1SubsequentEntry = async ({
     if (!resolverContext.meta.portable) {
       throw new Error('Cannot move DID: portability is disabled');
     }
+    // The moved document must name the DID it moved from.
+    const previousDid = logEntries[entryIndex - 1].state.id;
+    const { alsoKnownAs } = sourceEntry.state;
+    if (!previousDid || !Array.isArray(alsoKnownAs) || !alsoKnownAs.includes(previousDid)) {
+      throw new Error(
+        `Cannot move DID: version '${versionNumber}' must list the prior DID '${previousDid}' in alsoKnownAs`
+      );
+    }
     resolverContext.host = newLocation;
   }
 
