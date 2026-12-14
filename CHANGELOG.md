@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.24.0 - TBD
+
+### Changed
+
+- did:vh (`did:vh:1.0`) now has the proof rules of `did:webvh:1.1`.
+  - Log entry and witness proofs may use the ML-DSA cryptosuites. Update
+    keys, witnesses and pre-rotation commitments may be ML-DSA keys.
+  - A key may sign only one proof of an entry. A did:vh entry with two
+    proofs by one key no longer resolves.
+  - Once an entry has a post-quantum proof, every later entry needs one.
+  - Authoring no longer refuses ML-DSA under did:vh.
+  - There is no `did:vh:1.1`. A log declaring a newer did:vh version still
+    returns `featureNotSupported`.
+
 ## 5.23.0 - 2026-12-14
 
 ### Added

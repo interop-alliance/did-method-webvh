@@ -510,74 +510,32 @@ describe('ML-DSA witnesses', () => {
   });
 });
 
-describe('did:vh permits only eddsa-jcs-2022', () => {
-  test('createDID and updateDID refuse ML-DSA signers, keys, witnesses and did:webvh:1.1', async () => {
+describe('did:vh and the did:webvh method values', () => {
+  test('createDID and updateDID refuse did:webvh:1.1 as a method value', async () => {
     const ed = await createEd25519Key();
-    const ml = await createMldsaKey('ML-DSA-44');
     const base = { signer: ed.signer, updateKeys: [ed.multikey], verificationMethods: [ed.vm] };
-    await expect(vh.createDID({ ...base, signer: ml.signer })).rejects.toThrow(
-      'ML-DSA-44 keys are not permitted by did:vh:1.0'
-    );
-    await expect(vh.createDID({ ...base, updateKeys: [ml.multikey] })).rejects.toThrow(
-      'Invalid updateKeys[0]: ML-DSA-44 keys are not permitted by did:vh:1.0'
-    );
-    await expect(vh.createDID({ ...base, witness: { threshold: 1, witnesses: [{ id: ml.did }] } })).rejects.toThrow(
-      `Witness DID key type must be Ed25519 (multicodec 0xed01) under did:vh:1.0: ${ml.did}`
-    );
     await expect(vh.createDID({ ...base, method: V1_1 })).rejects.toThrow(
       "'did:webvh:1.1' is not a supported method version."
     );
-
-    const ml87 = await createMldsaKey('ML-DSA-87');
-    await expect(vh.createDID({ ...base, signer: ml87.signer })).rejects.toThrow(
-      'ML-DSA-87 keys are not permitted by did:vh:1.0'
-    );
-    await expect(vh.createDID({ ...base, updateKeys: [ml87.multikey] })).rejects.toThrow(
-      'Invalid updateKeys[0]: ML-DSA-87 keys are not permitted by did:vh:1.0'
-    );
-
     const created = await vh.createDID(base);
-    await expect(vh.updateDID({ log: created.log, signer: ml.signer })).rejects.toThrow(
-      'ML-DSA-44 keys are not permitted by did:vh:1.0'
-    );
     await expect(vh.updateDID({ log: created.log, signer: ed.signer, method: V1_1 })).rejects.toThrow(
       "'did:webvh:1.1' is not a supported method version."
     );
   });
 
-  test.each([
-    ['ML-DSA-65', 'mldsa65-jcs-2024'],
-    ['ML-DSA-87', 'mldsa87-jcs-2024'],
-  ] as const)('resolution rejects %s proofs and witnesses', async (algorithm, cryptosuite) => {
-    const ml = await createMldsaKey(algorithm);
-    const proofLog = await buildGenesis({
+  test('resolution refuses a did:vh log declaring did:webvh:1.1', async () => {
+    const ml = await createMldsaKey('ML-DSA-44');
+    const log = await buildGenesis({
       method: 'vh',
-      versionTime: '2026-01-01T00:00:00Z',
-      parameters: { method: 'did:vh:1.0', updateKeys: [ml.multikey] },
+      parameters: { method: V1_1, updateKeys: [ml.multikey] },
       signers: [ml.signer],
     });
-    await expect(vh.resolveDIDFromLog(proofLog)).rejects.toThrow(
-      `Cryptosuite ${cryptosuite} is not permitted for this entry; permitted: eddsa-jcs-2022`
-    );
-
-    const ed = await createEd25519Key();
-    const witnessLog = await buildGenesis({
-      method: 'vh',
-      parameters: {
-        method: 'did:vh:1.0',
-        updateKeys: [ed.multikey],
-        witness: { threshold: 1, witnesses: [{ id: ml.did }] },
-      },
-      signers: [ed.signer],
-    });
-    await expect(vh.resolveDIDFromLog(witnessLog)).rejects.toThrow(
-      `Witness DID key type must be Ed25519 (multicodec 0xed01) under did:vh:1.0: ${ml.did}`
-    );
+    await expect(vh.resolveDIDFromLog(log)).rejects.toThrow();
   });
 });
 
 describe('did:vh pre-rotation', () => {
-  test('a did:vh log cannot reveal an ML-DSA key', async () => {
+  test('a did:vh log may reveal an ML-DSA key', async () => {
     const ed = await createEd25519Key();
     const ed2 = await createEd25519Key();
     const ml = await createMldsaKey('ML-DSA-44');
@@ -592,12 +550,11 @@ describe('did:vh pre-rotation', () => {
     });
     const log = await appendEntry({
       log: genesis,
-      parameters: { updateKeys: [ed2.multikey, ml.multikey], nextKeyHashes: [] },
+      parameters: { updateKeys: [ed2.multikey, ml.multikey], nextKeyHashes: [await deriveNextKeyHash(ml.multikey)] },
       signers: [ed2.signer],
     });
-    await expect(vh.resolveDIDFromLog(log)).rejects.toThrow(
-      'Invalid next key: ML-DSA-44 keys are not permitted by did:vh:1.0'
-    );
+    const resolved = await vh.resolveDIDFromLog(log);
+    expect(resolved.meta.updateKeys).toEqual([ed2.multikey, ml.multikey]);
   });
 });
 

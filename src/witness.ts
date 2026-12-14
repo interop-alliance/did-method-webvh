@@ -137,8 +137,8 @@ function assertIntegerThreshold(threshold: unknown): void {
  * disables witnessing. Any other value must carry a non-empty `witnesses`
  * array of distinct `did:key` DIDs and an integer `threshold` from 1 to the
  * number of witnesses. Each witness key must be of a type `rules` permits:
- * Ed25519 alone by default (did:webvh 1.0 and did:vh), and also ML-DSA-44,
- * ML-DSA-65 and ML-DSA-87 under did:webvh 1.1. The specification requires
+ * Ed25519 alone by default (did:webvh 1.0), and also ML-DSA-44,
+ * ML-DSA-65 and ML-DSA-87 under did:webvh 1.1 and did:vh 1.0. The specification requires
  * resolution to fail on a malformed witness parameter rather than treat it as "no
  * witnesses". Keys other than `threshold` and `witnesses` are not checked.
  */

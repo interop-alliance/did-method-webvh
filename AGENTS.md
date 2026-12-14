@@ -11,7 +11,8 @@ for Decentralized Identifiers (DIDs). It also implements `did:webvh:1.1`
 provides create, resolve, update, and deactivate operations, plus example
 resolver servers. It also implements
 `did:vh` (DIF Editors Draft v0.1) over the same log code, exported from the
-`/vh` subpath.
+`/vh` subpath. `did:vh:1.0` has the rules of `did:webvh:1.1`, ahead of the
+draft, which names only `eddsa-jcs-2022`.
 
 [v1.0]: https://identity.foundation/didwebvh/v1.0/
 
@@ -75,8 +76,8 @@ npm run lint
   below take the `method` parameter values, the `state.id` parser and the
   rule differences from a profile, and default to did:webvh. A profile's
   `versions` lists the `MethodVersion`s it accepts, lowest first, each with
-  its permitted cryptosuites (`did:webvh:1.0` and `did:vh:1.0`:
-  `eddsa-jcs-2022`; `did:webvh:1.1`: also the three ML-DSA suites).
+  its permitted cryptosuites (`did:webvh:1.0`: `eddsa-jcs-2022`;
+  `did:webvh:1.1` and `did:vh:1.0`: also the three ML-DSA suites).
 
 - **[src/method_versions/method.v1.0.ts](src/method_versions/method.v1.0.ts)** --
   Spec (v1.0) entry points for `createDID`, `updateDID`, `deactivateDID`, and
@@ -237,6 +238,16 @@ every entry after the first one that has one. `createDID` still writes
 `did:webvh:1.0` by default. `Verifier.verify` takes an optional fourth
 `algorithm` argument.
 
+`did:vh:1.0` carries these same rules from its first version. did:vh version
+1 is still unfinished (Editors Draft), and it is assumed to start from where
+the latest did:webvh version leaves off. So this fork gives `did:vh:1.0` the
+did:webvh 1.1 rules instead of minting a second did:vh version. The Editors
+Draft v0.1 text names only `eddsa-jcs-2022`, so this is ahead of the draft.
+There is no `did:vh:1.1` and no method version upgrade step for did:vh. An
+Ed25519 did:vh DID moves to ML-DSA by an ordinary update that puts an ML-DSA
+key in `updateKeys`. A log declaring a newer did:vh version is
+`featureNotSupported`.
+
 The suite table is `src/cryptosuites.ts`. The method versions and their
 permitted suites are `versions` in `src/method_versions/profile.ts`. The
 ML-DSA signing input comes from `@interop/mldsa-signature` and ML-DSA
@@ -262,8 +273,8 @@ per method version. Upstream tests or fixtures that use a fragmentless
 `did:key` verification method needs the long form here. If the spec PR changes before it
 merges, follow the merged text. If did-key-spec#78 or #324 settles on a
 different ML-DSA fragment, change `didKeyVerificationMethodId` and the
-reader together. If upstream adds 1.1 support of its own, reconcile with it then,
-keeping did:vh on `eddsa-jcs-2022` alone.
+reader together. If upstream adds 1.1 support of its own, reconcile with it then.
+did:vh 1.0 uses the did:webvh 1.1 rule set and follows it when that changes.
 
 ### Lazy loading of the default verifier was declined
 
@@ -317,6 +328,9 @@ cryptosuites, the `state.id` parser, whether the DID names a location, and
 the rule flags that differ between the two methods. `WEBVH_PROFILE` is the default everywhere and reproduces
 this fork's did:webvh behavior. `VH_PROFILE` is passed only by `src/vh.ts`. As of
 2026-11-07 upstream has no did:vh work.
+
+`VH_PROFILE` lists the one version `did:vh:1.0`. It permits all four
+cryptosuites and sets `uniqueProofKeys`, as `did:webvh:1.1` does.
 
 Answering from the last valid entry is not a profile rule. It is the
 `returnLastValidEntry` resolution option, which only the did:vh `resolveDID`

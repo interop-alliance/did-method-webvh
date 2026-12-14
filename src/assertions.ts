@@ -239,8 +239,8 @@ export const hashChainIsValid = (derivedHash: string, logEntryHash: string) => {
  * Requires every key an entry reveals under pre-rotation to hash to a value
  * in the previous `nextKeyHashes`. Each key must also be of a type the
  * method version in effect permits (`methodVersion`, did:webvh 1.0 by
- * default): Ed25519 alone under did:webvh 1.0 and did:vh, and also ML-DSA-44,
- * ML-DSA-65 and ML-DSA-87 under did:webvh 1.1.
+ * default): Ed25519 alone under did:webvh 1.0, and also ML-DSA-44,
+ * ML-DSA-65 and ML-DSA-87 under did:webvh 1.1 and did:vh 1.0.
  */
 export const newKeysAreInNextKeys = async (
   updateKeys: string[],

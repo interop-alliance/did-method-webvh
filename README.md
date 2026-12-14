@@ -374,8 +374,8 @@ or ML-DSA-87 signature in base58 is longer than that.
 
 All three ML-DSA parameter sets are supported for log entry proofs, update
 keys, pre-rotation, signers and witnesses.
-`did:webvh:1.0` permits only `eddsa-jcs-2022` and Ed25519 keys, and so does
-`did:vh`.
+`did:webvh:1.0` permits only `eddsa-jcs-2022` and Ed25519 keys. `did:vh:1.0`
+permits all four, with the rules of `did:webvh:1.1`.
 
 A proof's `verificationMethod` is a `did:key` DID URL, and the key is always
 the one in the DID. Two forms are accepted:
@@ -409,9 +409,9 @@ Other rules of 1.1:
   pre-rotation only hashes are committed, so the library cannot check them.
 - `nextKeyHashes` are derived from the multikey exactly as it appears in
   `updateKeys`. `deriveNextKeyHash` has no method version, so it accepts
-  Ed25519, ML-DSA-44, ML-DSA-65 and ML-DSA-87 keys. Only a 1.1 log can reveal
-  an ML-DSA key: a 1.0 or did:vh entry that lists one in `updateKeys` is
-  rejected.
+  Ed25519, ML-DSA-44, ML-DSA-65 and ML-DSA-87 keys. Only a
+  did:webvh 1.1 or did:vh log can reveal an ML-DSA key. A did:webvh 1.0 entry
+  that lists one in `updateKeys` is rejected.
 
 ### Signing with an ML-DSA key
 
@@ -445,7 +445,7 @@ example) gets the bytes to sign from `createSigningInput(document, proof)`.
 For ML-DSA they come from `@interop/mldsa-signature`.
 
 `createDID`, `updateDID` and `deactivateDID` refuse early, with a descriptive
-error, an ML-DSA signer, update key or witness under 1.0, and a signer that is not post-quantum after a post-quantum proof.
+error, an ML-DSA signer, update key or witness under did:webvh 1.0, and a signer that is not post-quantum after a post-quantum proof.
 
 ### Upgrading a 1.0 DID
 
@@ -511,6 +511,11 @@ the log and passes it to the resolver.
 
 The API follows the [did:vh Editors Draft v0.1](https://github.com/decentralized-identity/didvh).
 It is unstable until the specification reaches Draft status.
+
+The Editors Draft names only `eddsa-jcs-2022`. This library is ahead of it.
+did:vh version 1 is unfinished, and it is assumed to start from where the
+latest did:webvh version leaves off. So `did:vh:1.0` has the rules of
+`did:webvh:1.1` instead of a second did:vh version.
 
 Import it from the `/vh` subpath. The function names mirror the `did:webvh`
 ones.
@@ -586,9 +591,13 @@ implemented.
 
 ### Rules that differ from did:webvh
 
-- Proofs use only `eddsa-jcs-2022`, and update keys and witnesses are
-  Ed25519. The did:vh 1.0 specification permits nothing else, so the ML-DSA
-  suites of `did:webvh:1.1` are rejected.
+- `did:vh:1.0` has the proof rules of `did:webvh:1.1` from its first version.
+  It permits the ML-DSA cryptosuites, keys and witnesses. A proof's
+  cryptosuite must match its key type. A key must not sign two proofs of one
+  entry, for Ed25519 as well. Once an entry has a post-quantum proof, every
+  later entry needs one. ML-DSA proofs name `did:key:<multikey>#vm`. See
+  [did:webvh 1.1 and ML-DSA proofs](#didwebvh-11-and-ml-dsa-proofs).
+- There is no `did:vh:1.1` and no method version upgrade step.
 - `versionTime` is in whole seconds.
 - The `portable` parameter and a JSON `null` parameter value are refused.
   No did:vh result carries a `portable` member in its metadata.
@@ -614,6 +623,32 @@ implemented.
   and there is no `portable` member. `ttl`, `witness`, `watchers` and
   `updated` are those of the last valid entry, also when a selector picks an
   earlier one.
+
+### ML-DSA
+
+A did:vh log can use ML-DSA keys from its first entry.
+
+```ts
+import { generate } from '@interop/mldsa-multikey';
+import { signerFromExternalKey } from '@interop/did-method-webvh';
+import { createDID } from '@interop/did-method-webvh/vh';
+
+const keyPair = await generate({ algorithm: 'ML-DSA-44' });
+const signer = signerFromExternalKey({
+  publicKeyMultibase: keyPair.publicKeyMultibase,
+  sign: keyPair.didKeySigner().sign,
+});
+
+const { did, log } = await createDID({
+  signer,
+  updateKeys: [keyPair.publicKeyMultibase],
+  verificationMethods: [{ type: 'Multikey', publicKeyMultibase: keyPair.publicKeyMultibase }],
+});
+```
+
+An Ed25519 did:vh DID moves to ML-DSA by an ordinary `updateDID` that puts an
+ML-DSA key in `updateKeys`. Once an entry has a post-quantum proof, every
+later entry needs one.
 
 ### DID URLs and the `src` parameter
 
@@ -931,7 +966,7 @@ a `DIDResolutionError` with code `internalError`.
   Derives a `nextKeyHashes` entry. Accepts a bare Ed25519, ML-DSA-44,
   ML-DSA-65 or ML-DSA-87 multikey, a `did:key` DID, or a `did:key`
   verification method id, and throws for anything else. It does not know the method version, and
-  a did:webvh 1.0 or did:vh log cannot reveal an ML-DSA key. Returns the spec's **bare base58btc** multihash (NOT
+  a did:webvh 1.0 log cannot reveal an ML-DSA key. Returns the spec's **bare base58btc** multihash (NOT
   `z`-prefixed multibase); do not multibase-encode it. The `nextKeyHashes`
   option of `createDID`/`updateDID` and the `nextKeyHashes` parameter of a
   resolved log must hold these derived hashes. A `did:key` or multikey passed

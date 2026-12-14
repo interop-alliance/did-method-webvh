@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import type { DIDLog, WitnessProofFileEntry } from '../src/interfaces.js';
 import { resolveDIDFromLog } from '../src/method.js';
 import { readLogFromString } from '../src/utils.js';
+import * as vh from '../src/vh.js';
 
 // Fixed logs written once by `test/vectors/generate.ts` (not run by the tests).
 
@@ -96,6 +97,69 @@ describe('committed did:webvh test vectors', () => {
     expect(resolved.meta.witness?.threshold).toBe(1);
 
     await expect(resolveDIDFromLog(log, { network: 'none', witnessProofs: [] })).rejects.toThrow(
+      `Witness threshold not met for version ${log[0].versionId}: got 0, need 1`
+    );
+  });
+});
+
+describe('committed did:vh test vectors', () => {
+  const resolveOptions = { network: 'none' as const };
+
+  test('vh-mldsa44 resolves to its document and key metadata', async () => {
+    const { log, expected } = readVector('vh-mldsa44');
+    expect(describeEntries(log)).toEqual([
+      { method: 'did:vh:1.0', proofs: signedBy('mldsa44-jcs-2024') },
+      { method: undefined, proofs: signedBy('mldsa44-jcs-2024') },
+    ]);
+
+    const resolved = await vh.resolveDIDFromLog(log, resolveOptions);
+    expect(resolved.did).toBe(expected.did);
+    expect(resolved.did.startsWith('did:vh:')).toBe(true);
+    expect(resolved.doc).toEqual(expected.document);
+    expect(resolved.meta).toMatchObject(expected.meta);
+    expect(resolved.meta.updateKeys).toHaveLength(1);
+    expect(resolved.meta.updateKeys[0].startsWith('ukC')).toBe(true);
+
+    const viaDid = await vh.resolveDID(expected.did, { didLog: log, network: 'none' });
+    expect(viaDid.didResolutionMetadata.error).toBeUndefined();
+    expect(viaDid.didDocument).toEqual(expected.document);
+  });
+
+  test('vh-ed25519-to-mldsa resolves, with the rotation to ML-DSA and an ML-DSA entry after it', async () => {
+    const { log, expected } = readVector('vh-ed25519-to-mldsa');
+    expect(describeEntries(log)).toEqual([
+      { method: 'did:vh:1.0', proofs: signedBy('eddsa-jcs-2022') },
+      { method: undefined, proofs: signedBy('eddsa-jcs-2022') },
+      { method: undefined, proofs: signedBy('mldsa44-jcs-2024') },
+    ]);
+
+    const resolved = await vh.resolveDIDFromLog(log, resolveOptions);
+    expect(resolved.did).toBe(expected.did);
+    expect(resolved.doc).toEqual(expected.document);
+    expect(resolved.meta).toMatchObject(expected.meta);
+
+    const first = await vh.resolveDIDFromLog(log, { ...resolveOptions, versionNumber: 1 });
+    expect(first.meta.updateKeys[0].startsWith('z6Mk')).toBe(true);
+    expect(resolved.meta.updateKeys).toHaveLength(1);
+    expect(resolved.meta.updateKeys[0].startsWith('ukC')).toBe(true);
+  });
+
+  test('vh-mldsa-witness resolves with its witness proof file, and not without it', async () => {
+    const { log, expected, witnessProofs } = readVector('vh-mldsa-witness');
+    expect(describeEntries(log)).toEqual([{ method: 'did:vh:1.0', proofs: signedBy('mldsa44-jcs-2024') }]);
+    expect(witnessProofs).toHaveLength(1);
+    const [witnessProof] = witnessProofs![0].proof;
+    expect(witnessProofs![0].versionId).toBe(log[0].versionId);
+    expect(witnessProof.cryptosuite).toBe('mldsa65-jcs-2024');
+    expect(witnessProof.verificationMethod).toBe(`${expected.meta.witness.witnesses[0].id}#vm`);
+
+    const resolved = await vh.resolveDIDFromLog(log, { ...resolveOptions, witnessProofs });
+    expect(resolved.did).toBe(expected.did);
+    expect(resolved.doc).toEqual(expected.document);
+    expect(resolved.meta).toMatchObject(expected.meta);
+    expect(resolved.meta.witness?.threshold).toBe(1);
+
+    await expect(vh.resolveDIDFromLog(log, { ...resolveOptions, witnessProofs: [] })).rejects.toThrow(
       `Witness threshold not met for version ${log[0].versionId}: got 0, need 1`
     );
   });

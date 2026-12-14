@@ -12,8 +12,8 @@ import { isJsonObject } from './utils/object.js';
  * Accepts a bare multikey, a `did:key:` DID, or a `did:key:` verification
  * method id, and returns bare multikeys. Throws when an entry is malformed or
  * is not a key type `permitted.cryptosuites` signs with: Ed25519 alone under
- * did:webvh 1.0 and did:vh, and also ML-DSA-44, ML-DSA-65 and ML-DSA-87
- * under did:webvh 1.1.
+ * did:webvh 1.0, and also ML-DSA-44, ML-DSA-65 and ML-DSA-87 under
+ * did:webvh 1.1 and did:vh 1.0.
  *
  * @param updateKeys {string[]} Caller-supplied update keys.
  * @param permitted {object} The method version in effect and its suites.

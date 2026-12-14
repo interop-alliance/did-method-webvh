@@ -110,8 +110,9 @@ const VH_METHOD_VALUE_PATTERN = /^did:vh:(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 export const VH_PROFILE: MethodProfile = {
   method: VH_METHOD_PROTOCOL_V1_0,
-  // The did:vh 1.0 specification permits only eddsa-jcs-2022.
-  versions: [{ method: VH_METHOD_PROTOCOL_V1_0, cryptosuites: DEFAULT_CRYPTOSUITES, uniqueProofKeys: false }],
+  // did:vh 1.0 starts from the latest did:webvh rules, those of did:webvh
+  // 1.1: the ML-DSA cryptosuites beside eddsa-jcs-2022, and one proof per key.
+  versions: [{ method: VH_METHOD_PROTOCOL_V1_0, cryptosuites: ALL_CRYPTOSUITES, uniqueProofKeys: true }],
   parseStateId: (id, context, options) => ({ scid: parseDidVhIdentifier(id, context, options), locationKey: '' }),
   hasLocation: false,
   allowNullParameters: false,
