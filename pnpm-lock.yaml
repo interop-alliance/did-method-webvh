@@ -9,27 +9,30 @@ importers:
   .:
     dependencies:
       '@noble/curves':
-        specifier: ^2.2.0
-        version: 2.4.0
+        specifier: ^2.5.0
+        version: 2.5.0
       '@noble/hashes':
-        specifier: ^2.2.0
-        version: 2.4.0
+        specifier: ^2.5.0
+        version: 2.5.0
       '@scure/base':
-        specifier: ^2.2.0
-        version: 2.4.0
+        specifier: ^2.5.1
+        version: 2.5.1
       json-canonicalize:
-        specifier: 3.0.0
-        version: 3.0.0
+        specifier: 3.0.1
+        version: 3.0.1
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.3.6
         version: 2.6.5
       '@interop/data-integrity-core':
-        specifier: ^8.10.0
-        version: 8.10.0
+        specifier: ^8.15.0
+        version: 8.15.0
+      '@interop/mldsa-multikey':
+        specifier: ^2.4.0
+        version: 2.4.0
       '@stablelib/ed25519':
-        specifier: ^2.1.0
-        version: 2.1.0
+        specifier: ^2.1.2
+        version: 2.1.2
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.5
@@ -294,9 +297,22 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@interop/data-integrity-core@8.10.0':
-    resolution: {integrity: sha512-MhJyu74xLWDBmVMviNyaoW0LLseTC2psy9v0wvr1KWw5wYCFbgmoKzkPymiztZ9Azt1vVcJQliQ1/HuBRuLYSQ==}
+  '@interop/data-integrity-core@8.14.0':
+    resolution: {integrity: sha512-APxgtydewONmJi8Xex/RhrN7YUL5gYVFzu+ahy3xrH+ClBa2jjf7ZVzfRzasH4JSP6CJWFhUC86ttrG8HRviYQ==}
     engines: {node: '>=24.0'}
+
+  '@interop/data-integrity-core@8.15.0':
+    resolution: {integrity: sha512-6HAaY0sWMe3WGZppby+6SoQ5B5ASo/kVzCei2UpV/kUklq3OXDPAR6195PdNVRCCvDSQjIhpzZH86/5/Gv1IOA==}
+    engines: {node: '>=24.0'}
+
+  '@interop/mldsa-multikey@2.4.0':
+    resolution: {integrity: sha512-t68Z4vo73vioNOlJkama1pUnE+WnnDJ+lppG8pIXroPepmxh0eI2+GyOFeNzg9CgEyHBq7WfD2mA1BLE1CTH3Q==}
+    engines: {node: '>=24.0'}
+    peerDependencies:
+      react-native-get-random-values: '>=1.8.0'
+    peerDependenciesMeta:
+      react-native-get-random-values:
+        optional: true
 
   '@jridgewell/resolve-uri@3.1.2':
     resolution: {integrity: sha512-bRISgCIjP20/tbWSPWMEi54QVPRZExkuD9lJL+UIxUKtwVJA8wW1Trb1jMs1RFXo1CBTNZ/5hpC9QvmKWdopKw==}
@@ -308,12 +324,16 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@noble/curves@2.4.0':
-    resolution: {integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==}
+  '@noble/curves@2.5.0':
+    resolution: {integrity: sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/hashes@2.4.0':
-    resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
+  '@noble/hashes@2.5.0':
+    resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/post-quantum@0.8.0':
+    resolution: {integrity: sha512-9ce7fJde2iItyW7zUS4GH3d3xhOshmLs9+a7Lv1nKyNELuLs0ylq9+wT6ASuERGjac0wH0MqaNlMcCAJRDYAtw==}
     engines: {node: '>= 20.19.0'}
 
   '@oxc-project/types@0.156.0':
@@ -418,14 +438,14 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
-  '@scure/base@2.4.0':
-    resolution: {integrity: sha512-thZ1TuJwFwBblOhgsjDKvvGirBxNp+wSvY/DR6tJBJOTDhdAAcHJ8Vbr2eFnqaxeca4+t0i9KBf+uHYGWwZORg==}
+  '@scure/base@2.5.1':
+    resolution: {integrity: sha512-pi38Cjk4fPUzffos11L3gf7w5WQMcY1PUG96T7FNb7OOdUxpvJaKg/SCSU/O8xaDqoJdcfDj1w3bz75wYW6fqQ==}
 
   '@stablelib/binary@2.0.1':
     resolution: {integrity: sha512-U9iAO8lXgEDONsA0zPPSgcf3HUBNAqHiJmSHgZz62OvC3Hi2Bhc5kTnQ3S1/L+sthDTHtCMhcEiklmIly6uQ3w==}
 
-  '@stablelib/ed25519@2.1.0':
-    resolution: {integrity: sha512-8GLWoJur9nJiErABKHs5MjceSiYJJ2n8QP9k8Q5x6GWU2y5oAQ6qzPh8kCgQy5aHlUxcmRA1frQ5Gu2bHoIDPw==}
+  '@stablelib/ed25519@2.1.2':
+    resolution: {integrity: sha512-nOPJOENrRqvdxfZc+33c6ybcflRlHHj63825CjEiMQexLavJayj0o8Rde8FuS8whwKQEy8iZtPBPBvoPSN78qw==}
 
   '@stablelib/hash@2.0.0':
     resolution: {integrity: sha512-u3WPSqGido8lwJuMcrBgM5K54LrPGhkWAdtsyccf7dGsLixAZUds77zOAbu7bvKPwQlmoByH0txBi5rTmEKuHg==}
@@ -436,8 +456,8 @@ packages:
   '@stablelib/random@2.0.1':
     resolution: {integrity: sha512-W6GAtXEEs7r+dSbuBsvoFmlyL3gLxle41tQkjKu17dDWtDdjhVUbtRfRCQcCUeczwkgjQxMPopgwYEvxXtHXGw==}
 
-  '@stablelib/sha512@2.0.1':
-    resolution: {integrity: sha512-DUNe5cbnoH3sSIN+MG04RvTCLXtkbyy/SnQxiNO+GgF/KSXkkUSlF6mUVvCUdZBZ2X3NgogR+tAvaRSn8wxnLw==}
+  '@stablelib/sha512@2.0.3':
+    resolution: {integrity: sha512-sG3nsxCXHQb/YU/7nOFZUsks8x+2OLOfcVQY4A5DgzZ/mrF5af6c77xSRmV9hnnMe6tHgy/o5NWIOVuE0A9Ryw==}
 
   '@stablelib/wipe@2.0.1':
     resolution: {integrity: sha512-1eU2K9EgOcV4qc9jcP6G72xxZxEm5PfeI5H55l08W95b4oRJaqhmlWRc4xZAm6IVSKhVNxMi66V67hCzzuMTAg==}
@@ -564,8 +584,8 @@ packages:
   js-tokens@10.0.0:
     resolution: {integrity: sha512-lM/UBzQmfJRo9ABXbPWemivdCW8V2G8FHaHdypQaIy523snUjog0W71ayWXTjiR+ixeMyVHN2XcpnTd/liPg/Q==}
 
-  json-canonicalize@3.0.0:
-    resolution: {integrity: sha512-PW21BtLiKRV7gJcT8jf2X4UNN2AF4c1TYEVug1wAWRQSGBJj7fL+v4NgOkIo54SCBPFDyqzMcOJNhjwywCIBuw==}
+  json-canonicalize@3.0.1:
+    resolution: {integrity: sha512-xEzkTucfHhDooWOSMOvrlll9oTk6/mXZIerF2DFWA2chHZsnc2zrmAKjVOyDbSYHr0e3Djx9F89nZ3U2Bn+lSw==}
     engines: {node: '>=8.5'}
 
   lightningcss-android-arm64@1.33.0:
@@ -957,9 +977,20 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@interop/data-integrity-core@8.10.0':
+  '@interop/data-integrity-core@8.14.0':
     dependencies:
-      '@scure/base': 2.4.0
+      '@scure/base': 2.5.1
+
+  '@interop/data-integrity-core@8.15.0':
+    dependencies:
+      '@scure/base': 2.5.1
+
+  '@interop/mldsa-multikey@2.4.0':
+    dependencies:
+      '@interop/data-integrity-core': 8.14.0
+      '@noble/hashes': 2.5.0
+      '@noble/post-quantum': 0.8.0
+      '@scure/base': 2.5.1
 
   '@jridgewell/resolve-uri@3.1.2': {}
 
@@ -970,11 +1001,16 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@noble/curves@2.4.0':
+  '@noble/curves@2.5.0':
     dependencies:
-      '@noble/hashes': 2.4.0
+      '@noble/hashes': 2.5.0
 
-  '@noble/hashes@2.4.0': {}
+  '@noble/hashes@2.5.0': {}
+
+  '@noble/post-quantum@0.8.0':
+    dependencies:
+      '@noble/curves': 2.5.0
+      '@noble/hashes': 2.5.0
 
   '@oxc-project/types@0.156.0': {}
 
@@ -1025,16 +1061,16 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
-  '@scure/base@2.4.0': {}
+  '@scure/base@2.5.1': {}
 
   '@stablelib/binary@2.0.1':
     dependencies:
       '@stablelib/int': 2.0.1
 
-  '@stablelib/ed25519@2.1.0':
+  '@stablelib/ed25519@2.1.2':
     dependencies:
       '@stablelib/random': 2.0.1
-      '@stablelib/sha512': 2.0.1
+      '@stablelib/sha512': 2.0.3
       '@stablelib/wipe': 2.0.1
 
   '@stablelib/hash@2.0.0': {}
@@ -1046,7 +1082,7 @@ snapshots:
       '@stablelib/binary': 2.0.1
       '@stablelib/wipe': 2.0.1
 
-  '@stablelib/sha512@2.0.1':
+  '@stablelib/sha512@2.0.3':
     dependencies:
       '@stablelib/binary': 2.0.1
       '@stablelib/hash': 2.0.0
@@ -1201,7 +1237,7 @@ snapshots:
 
   js-tokens@10.0.0: {}
 
-  json-canonicalize@3.0.0: {}
+  json-canonicalize@3.0.1: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true

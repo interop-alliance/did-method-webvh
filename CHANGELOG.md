@@ -2,6 +2,19 @@
 
 ## 5.22.2 - TBD
 
+### Added
+
+- ML-DSA-44, -65 and -87 Multikey verification methods in did:webvh and
+  did:vh documents, covered by tests and README guidance. Keys come from
+  `@interop/mldsa-multikey` (new devDependency). Log entry and witness
+  proofs stay Ed25519.
+
+### Fixed
+
+- The private-key guard on DID documents also rejects `secretSeedMultibase`
+  (the ML-DSA Multikey secret), previously only `secretKeyMultibase`.
+  `VerificationMethod` gains an optional `secretSeedMultibase` field.
+
 ### Changed
 
 - Behavior change: resolution rejects a log entry that moves the DID unless

@@ -142,6 +142,8 @@ export interface VerificationMethod {
   controller?: string;
   publicKeyMultibase?: string;
   secretKeyMultibase?: string;
+  // ML-DSA Multikey secret seed; rejected like secretKeyMultibase.
+  secretSeedMultibase?: string;
   // A single verification relationship, or several -- the key is referenced by
   // id from each listed relationship. Absent (or empty) defaults to
   // authentication.
