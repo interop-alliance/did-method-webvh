@@ -22,6 +22,68 @@ compatible with the `did:webvh` v1.0 specification. It also implements
 an open specification pull request and may change. See
 [did:webvh 1.1 and ML-DSA proofs](#didwebvh-11-and-ml-dsa-proofs).
 
+## Background
+
+This library is a fork of
+[decentralized-identity/didwebvh-ts](https://github.com/decentralized-identity/didwebvh-ts).
+The core API (`createDID`, `resolveDID`, `updateDID`, `deactivateDID`) is kept
+aligned with upstream. The differences are listed below. `AGENTS.md` records
+each one in detail, with the rules for porting upstream changes.
+
+### Added in this fork
+
+- **did:vh**: a second DID method over the same log code, exported from the
+  `/vh` subpath with its own did-io driver. See [did:vh](#didvh).
+- **did:webvh 1.1 with ML-DSA proofs**: implemented from an open specification
+  pull request, ahead of upstream. See
+  [did:webvh 1.1 and ML-DSA proofs](#didwebvh-11-and-ml-dsa-proofs).
+- **`additionalContext` option**: appends context entries on create and update,
+  beside upstream's `context` option, which replaces the whole list.
+- **Bounded network access**: fetches have a deadline and a body size limit,
+  and refuse redirects. The `network: 'none'` option makes no requests. See
+  [Network access](#network-access).
+
+### Removed from this fork
+
+- **Legacy v0.5 support**: logs declaring a pre-1.0 `method` are rejected.
+- **The standalone CLI**: CLI workflows live in the separate
+  `did-cli-typescript` project.
+- **Controlled-mode resolution**: `resolveDID` always resolves over HTTPS. The
+  local-directory lookup moved to `examples/express-resolver.ts`.
+- **Implicit `#files` and `#whois` services**: a resolved document's `service`
+  array is passed through unmodified.
+- **Bun, esbuild and the multi-target build**: the build is plain `tsc` to a
+  single ESM target. There is no CJS entry point.
+- **`did-resolver` types**: DID document types are in-house, with
+  `@interop/data-integrity-core` for the resolution result.
+
+### Upstream changes not adopted
+
+- **`migrateDID`**: this fork never emitted the percent-encoded identifiers it
+  migrates.
+- **Mandatory `didDocument` (upstream v3.0)**: this fork keeps both the
+  authored-document mode and the overlay options.
+- **Lazy loading of the default verifier**: the verifier's imports stay
+  static, and there is no `VerifierLoadError`.
+- **`didWebvhToHttps` and `parseDidWebvhUrl`**: use `getBaseUrl` and
+  `parseDidUrl`.
+- **Public witness-introspection functions** (`getWitnessRequirements`,
+  `verifyWitnessProofs`): witness thresholds are enforced inside resolution.
+
+### Behavior that differs
+
+- **Authored `didDocument` mode is stricter**: combining `didDocument` with an
+  option that replaces part of the document throws. Upstream ignores the
+  option. The authored document's `id` is also validated on update.
+- **Historical versions resolve cleanly**: a valid historical version is
+  returned without an error when a later log entry is invalid. An unmet
+  witness threshold is the one exception. Upstream reports `invalidDid` in
+  both cases.
+- **`http://localhost` is allowed** for local development and testing. Every
+  other host is HTTPS-only, as upstream.
+- **Witness signing validates first**: `signWitnessProofEntry` validates the
+  candidate log before signing.
+
 ## Examples
 
 The `examples` directory contains sample code demonstrating how to use the
