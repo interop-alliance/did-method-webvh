@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
 import { sha256 } from '@noble/hashes/sha2.js';
+import type { PermittedCryptosuites } from '../cryptosuites.js';
 import { canonicalizeStrict } from './canonicalize.js';
-import { normalizeEd25519Multikey } from './did-key.js';
+import { normalizeMultikey } from './did-key.js';
 import { createMultihash, encodeBase58Btc, MultihashAlgorithm } from './multiformats.js';
 
 const encoder = new TextEncoder();
@@ -59,22 +60,33 @@ export async function deriveHash(input: unknown): Promise<string> {
 }
 
 /**
- * Derives a `nextKeyHashes` entry from an update key. Accepts a bare Ed25519
+ * Derives a `nextKeyHashes` entry from an update key. Accepts a bare
  * multikey, a `did:key:` DID, or a `did:key:` verification method id; all
- * three hash the bare multikey, so they yield the same entry. Throws when the
- * input is not a 32-byte Ed25519 multikey. Returns the spec's bare base58btc
+ * three hash the bare multikey, so they yield the same entry. The key may be
+ * Ed25519, ML-DSA-44, ML-DSA-65 or ML-DSA-87, since this function has no
+ * method version to check against. Only a did:webvh 1.1 log can reveal an ML-DSA key: under
+ * did:webvh 1.0 and did:vh, resolution and `updateDID` reject an ML-DSA key
+ * revealed in `updateKeys`. Throws for any other key type. Returns the spec's bare base58btc
  * multihash, NOT `z`-prefixed multibase -- did:webvh 1.0 mandates
  * `nextKeyHashes` entries be multihash base58btc. Do NOT multibase-encode the
  * result; the asymmetry with every other `z`-prefixed value in this API is
  * intentional and spec-required.
  */
-export const deriveNextKeyHash = async (input: string): Promise<string> => {
+export const deriveNextKeyHash = async (input: string): Promise<string> => hashUpdateKey(input);
+
+/**
+ * {@link deriveNextKeyHash}, also requiring the key to be of a type
+ * `permitted.cryptosuites` signs with. Resolution and authoring pass the
+ * method version in effect, so a did:webvh 1.0 or did:vh log cannot reveal
+ * an ML-DSA key under pre-rotation.
+ */
+export async function hashUpdateKey(input: string, permitted?: PermittedCryptosuites): Promise<string> {
   let keyMultibase: string;
   try {
-    keyMultibase = normalizeEd25519Multikey(input);
+    keyMultibase = normalizeMultikey(input, permitted);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`Invalid next key: ${message}`);
   }
   return toBase58Multihash(await createHash(keyMultibase));
-};
+}

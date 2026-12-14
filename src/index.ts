@@ -1,9 +1,16 @@
 export { hashChainIsValid, scidIsFromHash, verifyEntryProofs } from './assertions.js';
-export { BASE_CONTEXT, DID_PLACEHOLDER, PLACEHOLDER as SCID_PLACEHOLDER } from './constants.js';
+export {
+  BASE_CONTEXT,
+  DID_PLACEHOLDER,
+  METHOD_PROTOCOL_V1_0,
+  METHOD_PROTOCOL_V1_1,
+  PLACEHOLDER as SCID_PLACEHOLDER,
+} from './constants.js';
 export {
   AbstractCrypto,
   createDataIntegrityProofTemplate,
   createDocumentSigner,
+  createSigningInput,
   prepareDataForSigning,
   signDataIntegrityProof,
   signerFromDidKeySigner,

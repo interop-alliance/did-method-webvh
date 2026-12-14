@@ -1,24 +1,28 @@
 import { DIDResolutionError } from '@interop/data-integrity-core';
+import type { PermittedCryptosuites } from './cryptosuites.js';
 import type { DIDLog, FetchLike, LogSourceOptions, ResolutionOptions, WitnessProofFileEntry } from './interfaces.js';
 import { fetchBounded, toRetrievalError } from './utils/bounded-fetch.js';
 import { getFileUrl, getWitnessFileUrl } from './utils/did-identifier.js';
-import { normalizeEd25519Multikey } from './utils/did-key.js';
+import { normalizeMultikey } from './utils/did-key.js';
 import { isJsonObject } from './utils/object.js';
 
 /**
  * Normalizes caller-supplied update keys before an entry is hashed or signed.
  *
- * Accepts a bare Ed25519 multikey, a `did:key:` DID, or a `did:key:`
- * verification method id, and returns bare multikeys. Throws when an entry is
- * malformed or does not carry the Ed25519 multicodec header (0xed01).
+ * Accepts a bare multikey, a `did:key:` DID, or a `did:key:` verification
+ * method id, and returns bare multikeys. Throws when an entry is malformed or
+ * is not a key type `permitted.cryptosuites` signs with: Ed25519 alone under
+ * did:webvh 1.0 and did:vh, and also ML-DSA-44, ML-DSA-65 and ML-DSA-87
+ * under did:webvh 1.1.
  *
  * @param updateKeys {string[]} Caller-supplied update keys.
+ * @param permitted {object} The method version in effect and its suites.
  * @returns {string[]} The same keys as bare multibase multikeys, in order.
  */
-export function normalizeUpdateKeys(updateKeys: string[]): string[] {
+export function normalizeUpdateKeys(updateKeys: string[], permitted: PermittedCryptosuites): string[] {
   return updateKeys.map((key, index) => {
     try {
-      return normalizeEd25519Multikey(key);
+      return normalizeMultikey(key, permitted);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       throw new Error(`Invalid updateKeys[${index}]: ${message}`);
@@ -32,13 +36,17 @@ export function normalizeUpdateKeys(updateKeys: string[]): string[] {
  * object is not mutated.
  *
  * @param options {object} Options that may carry `updateKeys`.
+ * @param permitted {object} The method version in effect and its suites.
  * @returns {object} The options, with any `updateKeys` normalized.
  */
-export function withNormalizedUpdateKeys<T extends { updateKeys?: string[] }>(options: T): T {
+export function withNormalizedUpdateKeys<T extends { updateKeys?: string[] }>(
+  options: T,
+  permitted: PermittedCryptosuites
+): T {
   if (options.updateKeys === undefined) {
     return options;
   }
-  return { ...options, updateKeys: normalizeUpdateKeys(options.updateKeys) };
+  return { ...options, updateKeys: normalizeUpdateKeys(options.updateKeys, permitted) };
 }
 
 /**

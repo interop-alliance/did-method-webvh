@@ -255,6 +255,112 @@ describe('didDocument create pass-through', () => {
     ).rejects.toThrow('private key material must not be included in DID documents');
   });
 
+  test('rejects private key material in createDID services', async () => {
+    const authKey = await generateTestVerificationMethod();
+
+    await expect(
+      createDID({
+        address: 'example.com',
+        signer: createTestSigner(authKey),
+        verifier: createTestVerifier(authKey),
+        updateKeys: [authKey.publicKeyMultibase!],
+        verificationMethods: asPublicVerificationMethods(authKey),
+        services: [
+          {
+            id: '#service-1',
+            type: 'Example',
+            serviceEndpoint: { secretSeedMultibase: authKey.secretKeyMultibase! },
+          },
+        ],
+      })
+    ).rejects.toThrow('didDocument.service[0].serviceEndpoint.secretSeedMultibase contains private key material');
+  });
+
+  test('rejects private key material in updateDID services', async () => {
+    const authKey = await generateTestVerificationMethod();
+    const created = await createDID({
+      address: 'example.com',
+      signer: createTestSigner(authKey),
+      verifier: createTestVerifier(authKey),
+      updateKeys: [authKey.publicKeyMultibase!],
+      verificationMethods: asPublicVerificationMethods(authKey),
+    });
+
+    await expect(
+      updateDID({
+        log: created.log,
+        updated: nextSecond(created.log),
+        signer: createTestSigner(authKey),
+        verifier: createTestVerifier(authKey),
+        updateKeys: [authKey.publicKeyMultibase!],
+        services: [
+          {
+            id: '#service-1',
+            type: 'Example',
+            serviceEndpoint: { secretKeyMultibase: authKey.secretKeyMultibase! },
+          },
+        ],
+      })
+    ).rejects.toThrow('services[0].serviceEndpoint.secretKeyMultibase contains private key material');
+  });
+
+  test('an inline context that defines the secret key terms is accepted, and the log can rotate keys', async () => {
+    const authKey = await generateTestVerificationMethod();
+    const nextKey = await generateTestVerificationMethod();
+    const inlineContext = {
+      Multikey: {
+        '@id': 'https://w3id.org/security#Multikey',
+        '@context': {
+          secretKeyMultibase: { '@id': 'https://w3id.org/security#secretKeyMultibase' },
+          secretSeedMultibase: { '@id': 'https://w3id.org/security#secretSeedMultibase' },
+        },
+      },
+    };
+
+    const created = await createDID({
+      address: 'example.com',
+      signer: createTestSigner(authKey),
+      verifier: createTestVerifier(authKey),
+      updateKeys: [authKey.publicKeyMultibase!],
+      verificationMethods: asPublicVerificationMethods(authKey),
+      additionalContext: [inlineContext],
+    });
+    expect(created.doc['@context']).toContainEqual(inlineContext);
+
+    const rotated = await updateDID({
+      log: created.log,
+      updated: nextSecond(created.log),
+      signer: createTestSigner(authKey),
+      verifier: createTestVerifier(authKey),
+      updateKeys: [nextKey.publicKeyMultibase!],
+    });
+    expect(rotated.meta.updateKeys).toEqual([nextKey.publicKeyMultibase]);
+  });
+
+  test('a parameters-only update passes over private key material already in the prior state', async () => {
+    const authKey = await generateTestVerificationMethod();
+    const created = await createDID({
+      address: 'example.com',
+      signer: createTestSigner(authKey),
+      verifier: createTestVerifier(authKey),
+      updateKeys: [authKey.publicKeyMultibase!],
+      verificationMethods: asPublicVerificationMethods(authKey),
+    });
+    const log = structuredClone(created.log);
+    log[0].state.service = [{ id: '#leaked', type: 'Example', serviceEndpoint: { secretKeyMultibase: 'z1' } }];
+
+    // The edit breaks the genesis hash, so only entry preparation is exercised.
+    await expect(
+      updateDID({
+        log,
+        updated: nextSecond(log),
+        signer: createTestSigner(authKey),
+        verifier: createTestVerifier(authKey),
+        updateKeys: [authKey.publicKeyMultibase!],
+      })
+    ).rejects.not.toThrow('private key material');
+  });
+
   test('createDID refuses didDocument combined with an option that replaces part of it', async () => {
     const authKey = await generateTestVerificationMethod();
 

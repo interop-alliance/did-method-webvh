@@ -10,6 +10,8 @@ import {
 import { createDIDDoc, replaceCreateDidPlaceholders } from '../src/did-document.js';
 import type {
   CreateDIDInterface,
+  DataIntegrityCryptosuite,
+  DataIntegrityProof,
   DataIntegrityProofTemplate,
   DIDLog,
   DIDLogEntry,
@@ -160,35 +162,69 @@ export const createWitnessSigner = (verificationMethod: VerificationMethod) => {
 };
 
 /**
- * Appends a signed entry whose `parameters` are written verbatim, so a test can
- * author values the writer API never emits (nulls, strings, unknown keys). The
+ * Signs `entry` (without its `proof`) once per signer. `cryptosuite`
+ * overrides the suite the template derives from the signer's key.
+ */
+export async function signProofSet(
+  entry: DIDLogEntry,
+  signers: Signer[],
+  { created = entry.versionTime, cryptosuite }: { created?: string; cryptosuite?: DataIntegrityCryptosuite } = {}
+): Promise<DataIntegrityProof[]> {
+  const { proof: _proof, ...unsigned } = entry;
+  const proofs: DataIntegrityProof[] = [];
+  for (const signer of signers) {
+    const verificationMethod = signer.getVerificationMethodId();
+    // With an explicit suite the template is built here, so a proof can
+    // carry a suite that does not match its key.
+    const template: DataIntegrityProofTemplate = cryptosuite
+      ? { type: 'DataIntegrityProof', cryptosuite, verificationMethod, created, proofPurpose: 'assertionMethod' }
+      : createDataIntegrityProofTemplate({ verificationMethod, created });
+    proofs.push(await signDataIntegrityProof(unsigned as DIDLogEntry, template, signer));
+  }
+  return proofs;
+}
+
+/**
+ * Appends an entry whose `parameters` are written verbatim, signed by
+ * `signers` (a proof set when there are several), so a test can author
+ * values the writer API never emits (nulls, strings, unknown keys). The
  * entry reuses the last entry's state.
  */
-export async function appendRawLogEntry({
+export async function appendEntry({
   log,
-  signer,
   parameters,
+  signers,
   versionTime = nextSecond(log),
+  cryptosuite,
+}: {
+  log: DIDLog;
+  parameters: Record<string, unknown>;
+  signers: Signer[];
+  versionTime?: string;
+  cryptosuite?: DataIntegrityCryptosuite;
+}): Promise<DIDLog> {
+  const previous = log[log.length - 1];
+  const unsigned = {
+    versionId: previous.versionId,
+    versionTime,
+    parameters,
+    state: previous.state,
+  } as DIDLogEntry;
+  const entry = { ...unsigned, versionId: buildVersionId(log.length + 1, await deriveHash(unsigned)) };
+  return [...log, { ...entry, proof: await signProofSet(entry, signers, { cryptosuite }) }];
+}
+
+/** `appendEntry` for a single signer with the default cryptosuite. */
+export function appendRawLogEntry({
+  signer,
+  ...options
 }: {
   log: DIDLog;
   signer: Signer;
   parameters: Record<string, unknown>;
   versionTime?: string;
 }): Promise<DIDLog> {
-  const previous = log[log.length - 1];
-  const entryWithoutProof = {
-    versionId: previous.versionId,
-    versionTime,
-    parameters,
-    state: previous.state,
-  } as DIDLogEntry;
-  const entryHash = await deriveHash(entryWithoutProof);
-  const entry: DIDLogEntry = { ...entryWithoutProof, versionId: buildVersionId(log.length + 1, entryHash) };
-  const proofTemplate = createDataIntegrityProofTemplate({
-    verificationMethod: signer.getVerificationMethodId(),
-    created: versionTime,
-  });
-  return [...log, { ...entry, proof: [await signDataIntegrityProof(entry, proofTemplate, signer)] }];
+  return appendEntry({ ...options, signers: [signer] });
 }
 
 // Stub the global fetch to throw, so a test can prove a custom fetch override

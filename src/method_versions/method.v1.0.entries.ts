@@ -1,6 +1,7 @@
 import { assertValidNextKeyHashes, documentStateIsValid, newKeysAreInNextKeys } from '../assertions.js';
 import { DID_PLACEHOLDER, PLACEHOLDER, VERIFICATION_RELATIONSHIPS } from '../constants.js';
 import { createDataIntegrityProofTemplate, signDataIntegrityProof } from '../cryptography.js';
+import { type Cryptosuite, decodeProofKey, requirePermittedKey } from '../cryptosuites.js';
 import {
   appendAlias,
   assertContextOptions,
@@ -18,16 +19,35 @@ import type {
   CreateDIDInterface,
   DeactivateDIDInterface,
   DIDDoc,
+  DIDLog,
   DIDLogEntry,
   DIDResolutionMeta,
+  Signer,
   UpdateDIDInterface,
 } from '../interfaces.js';
 import { deriveHash } from '../utils/crypto.js';
+import { isDidKey } from '../utils/did-key.js';
 import { replaceValueInObject } from '../utils/object.js';
-import { buildVersionId, normalizeUpdateDidAddress, requireDidDocumentId } from '../utils.js';
+import {
+  buildVersionId,
+  normalizeUpdateDidAddress,
+  parseDidKeyVerificationMethod,
+  requireDidDocumentId,
+} from '../utils.js';
 import { resolveVM } from '../vm-resolver.js';
 import { toWitnessParameter } from '../witness.js';
-import { type MethodProfile, type ParsedStateId, WEBVH_PROFILE } from './profile.js';
+import { hasPrerotation } from './method.v1.0.meta.js';
+import {
+  defaultMethodVersion,
+  findMethodVersion,
+  logHasPostQuantumProof,
+  lowersMethodVersion,
+  type MethodProfile,
+  type MethodVersion,
+  methodVersionOfLog,
+  type ParsedStateId,
+  WEBVH_PROFILE,
+} from './profile.js';
 
 /**
  * The document-shaping options that replace part of a document the caller has
@@ -117,6 +137,105 @@ const resolveNextDidContext = ({
   return controller;
 };
 
+/**
+ * The method versions of an update: `current`, in effect after the last
+ * entry of `log`, and `next`, the one the new entry is written under. `next`
+ * is `method` when given, and `current` otherwise. Throws for a `method` the
+ * profile does not accept, or one lower than `current`.
+ */
+export function updateMethodVersions(
+  log: DIDLog,
+  method: string | undefined,
+  profile: MethodProfile
+): { current: MethodVersion; next: MethodVersion } {
+  const current = methodVersionOfLog(log, profile);
+  if (method === undefined) {
+    return { current, next: current };
+  }
+  const next = findMethodVersion(profile, method);
+  if (!next) {
+    throw new Error(`'${method}' is not a supported method version.`);
+  }
+  if (lowersMethodVersion(profile, current, next)) {
+    throw new Error(`Cannot change method from '${current.method}' to the lower version '${method}'`);
+  }
+  return { current, next };
+}
+
+/**
+ * Refuses a signer whose key cannot sign the entry: a key type the method
+ * version does not permit, or a key that is not post-quantum when
+ * `postQuantumRequired` (an earlier entry had a post-quantum proof). A
+ * signer whose id is not a `did:key` is left to verification.
+ */
+export function assertSignerPermitted(
+  signer: Signer,
+  methodVersion: MethodVersion,
+  postQuantumRequired: boolean
+): Cryptosuite | undefined {
+  const verificationMethod = signer.getVerificationMethodId();
+  if (!isDidKey(verificationMethod)) {
+    return undefined;
+  }
+  const { keyMultibase } = parseDidKeyVerificationMethod(verificationMethod);
+  let suite: Cryptosuite;
+  try {
+    suite = requirePermittedKey(keyMultibase, methodVersion);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`The signer cannot sign this entry: ${message}`);
+  }
+  if (postQuantumRequired && !suite.postQuantum) {
+    throw new Error(
+      `The signer cannot sign this entry: an earlier entry has a post-quantum proof, so every later entry ` +
+        `needs one, and the signer's key is ${suite.algorithm}`
+    );
+  }
+  return suite;
+}
+
+/**
+ * Refuses an entry that would leave the DID unable to sign its next entry.
+ * Once an entry has a post-quantum proof, every later one needs one too
+ * (`postQuantumRequired`: an earlier entry has one, or this entry's signer is
+ * post-quantum). Without pre-rotation after this entry, the next entry is
+ * authorized by `updateKeys`, the keys in effect after this one, so they must
+ * include a key of a post-quantum suite the method version permits. With
+ * pre-rotation after this entry, the next entry is authorized by keys it
+ * reveals, which are committed here only as hashes and cannot be checked.
+ * An entry that leaves `updateKeys` empty is exempt, since no key can sign a
+ * later entry anyway.
+ */
+export function assertPostQuantumKeyRemains({
+  updateKeys,
+  nextKeyHashes,
+  methodVersion,
+  postQuantumRequired,
+}: {
+  updateKeys: string[];
+  nextKeyHashes: string[];
+  methodVersion: MethodVersion;
+  postQuantumRequired: boolean;
+}): void {
+  if (!postQuantumRequired || hasPrerotation(nextKeyHashes) || updateKeys.length === 0) {
+    return;
+  }
+  const hasPostQuantumKey = updateKeys.some((key) => {
+    try {
+      const { suite } = decodeProofKey(key);
+      return suite.postQuantum && methodVersion.cryptosuites.includes(suite.name);
+    } catch {
+      return false;
+    }
+  });
+  if (!hasPostQuantumKey) {
+    throw new Error(
+      'This entry would leave no post-quantum key in updateKeys. The next entry must have a post-quantum ' +
+        'proof, so keep an ML-DSA key in updateKeys, or commit to one with nextKeyHashes.'
+    );
+  }
+}
+
 const signControllerEntry = async (entry: DIDLogEntry, created: string, signer: CreateDIDInterface['signer']) => {
   const proofTemplate = createDataIntegrityProofTemplate({
     verificationMethod: signer.getVerificationMethodId(),
@@ -130,14 +249,15 @@ const signControllerEntry = async (entry: DIDLogEntry, created: string, signer: 
 const validateProposedEntry = async (
   entry: DIDLogEntry,
   updateKeys: string[],
-  { verifier, selfVerify }: Pick<CreateDIDInterface, 'verifier' | 'selfVerify'>
+  { verifier, selfVerify }: Pick<CreateDIDInterface, 'verifier' | 'selfVerify'>,
+  methodVersion: MethodVersion
 ) => {
   // Post-sign self-verification, on by default; opt out via selfVerify: false.
   if (selfVerify === false) {
     return;
   }
 
-  const verified = await documentStateIsValid(entry, { updateKeys, verifier, resolveVM });
+  const verified = await documentStateIsValid(entry, { updateKeys, verifier, resolveVM, methodVersion });
 
   if (!verified) {
     throw new Error(`version ${entry.versionId} is invalid.`);
@@ -152,6 +272,7 @@ const finalizeNonGenesisEntry = async ({
   updateKeys,
   verifier,
   selfVerify,
+  methodVersion,
 }: {
   logEntry: DIDLogEntry;
   versionNumber: number;
@@ -160,12 +281,13 @@ const finalizeNonGenesisEntry = async ({
   updateKeys: string[];
   verifier: CreateDIDInterface['verifier'];
   selfVerify?: boolean;
+  methodVersion: MethodVersion;
 }): Promise<DIDLogEntry> => {
   const logEntryHash = await deriveHash(logEntry);
   const entry = { ...logEntry, versionId: buildVersionId(versionNumber, logEntryHash) };
   entry.proof = [await signControllerEntry(entry, created, signer)];
 
-  await validateProposedEntry(entry, updateKeys, { verifier, selfVerify });
+  await validateProposedEntry(entry, updateKeys, { verifier, selfVerify }, methodVersion);
 
   return entry;
 };
@@ -175,14 +297,18 @@ export async function prepareGenesisEntry({
   controller,
   createdDate,
   profile = WEBVH_PROFILE,
+  methodVersion = defaultMethodVersion(profile),
 }: {
   options: CreateDIDInterface;
   controller: string;
   createdDate: string;
   profile?: MethodProfile;
+  /** The method version the entry declares. Defaults to that of `profile.method`. */
+  methodVersion?: MethodVersion;
 }): Promise<DIDLogEntry> {
   assertContextOptions(options);
   assertNoAuthoredDocumentOverlay(options);
+  const signerSuite = assertSignerPermitted(options.signer, methodVersion, false);
 
   const { verificationMethods } = options;
   assertNoPrivateKeyMaterial(verificationMethods, 'verificationMethods');
@@ -215,22 +341,34 @@ export async function prepareGenesisEntry({
     alsoKnownAsWeb: options.alsoKnownAsWeb,
   });
 
+  // Scans the assembled document, so `services` and every other option that
+  // contributes to it are covered.
+  assertNoPrivateKeyMaterial(doc, 'didDocument');
+
   const portable = options.portable ?? false;
   const initialLogEntry: DIDLogEntry = {
     versionId: PLACEHOLDER,
     versionTime: createdDate,
     parameters: {
-      method: profile.method,
+      method: methodVersion.method,
       scid: PLACEHOLDER,
       updateKeys: options.updateKeys,
       ...(profile.hasLocation ? { portable } : {}),
       nextKeyHashes: assertValidNextKeyHashes(options.nextKeyHashes ?? []),
       watchers: options.watchers ?? [],
-      witness: toWitnessParameter(options.witness ?? null),
+      witness: toWitnessParameter(options.witness ?? null, methodVersion),
       deactivated: false,
     },
     state: doc,
   };
+  // A first entry is verified against its own updateKeys, so a post-quantum
+  // signer's key is normally among them; this catches the case where it is not.
+  assertPostQuantumKeyRemains({
+    updateKeys: options.updateKeys,
+    nextKeyHashes: initialLogEntry.parameters.nextKeyHashes ?? [],
+    methodVersion,
+    postQuantumRequired: signerSuite?.postQuantum ?? false,
+  });
 
   const scid = await deriveHash(initialLogEntry);
   const didWithScid = controller.replaceAll(PLACEHOLDER, scid);
@@ -244,7 +382,7 @@ export async function prepareGenesisEntry({
   entry.versionId = buildVersionId(1, logEntryHash);
   entry.proof = [await signControllerEntry(entry, createdDate, options.signer)];
 
-  await validateProposedEntry(entry, options.updateKeys, options);
+  await validateProposedEntry(entry, options.updateKeys, options, methodVersion);
 
   const didId = requireDidDocumentId(entry.state.id);
   if (didId !== didWithScid) {
@@ -274,11 +412,16 @@ export async function prepareUpdateEntry({
   const lastEntryDid = requireDidDocumentId(lastEntry.state.id);
   const parsedLastEntryDid = profile.parseStateId(lastEntryDid, 'last entry state.id');
 
+  // The entry is written and verified under the version it raises to, if any.
+  const { current, next: methodVersion } = updateMethodVersions(options.log, options.method, profile);
+  const postQuantumBefore = logHasPostQuantumProof(options.log);
+  const signerSuite = assertSignerPermitted(options.signer, methodVersion, postQuantumBefore);
+
   // An omitted watchers list retains the previous value; null writes [].
   const watchers = options.watchers === undefined ? lastMeta.watchers : (options.watchers ?? []);
   // An omitted witness is left out of the parameters so the previous value is
   // retained. null (or an empty list) writes {} to disable witnessing.
-  const witness = options.witness === undefined ? undefined : toWitnessParameter(options.witness);
+  const witness = options.witness === undefined ? undefined : toWitnessParameter(options.witness, methodVersion);
 
   if (options.portable === true) {
     throw new Error(
@@ -291,6 +434,7 @@ export async function prepareUpdateEntry({
   }
 
   const params = {
+    ...(methodVersion !== current ? { method: methodVersion.method } : {}),
     ...(options.updateKeys !== undefined || lastMeta.prerotation
       ? { updateKeys: options.updateKeys ?? lastMeta.updateKeys }
       : {}),
@@ -301,11 +445,28 @@ export async function prepareUpdateEntry({
   };
 
   if (lastMeta.prerotation) {
-    await newKeysAreInNextKeys(options.updateKeys ?? [], lastMeta.nextKeyHashes ?? []);
+    await newKeysAreInNextKeys(options.updateKeys ?? [], lastMeta.nextKeyHashes ?? [], methodVersion);
   }
 
+  // The keys and commitments in effect after this entry, as resolution
+  // computes them: a parameter this entry omits is inherited.
+  assertPostQuantumKeyRemains({
+    updateKeys: params.updateKeys ?? lastMeta.updateKeys,
+    nextKeyHashes: params.nextKeyHashes ?? lastMeta.nextKeyHashes ?? [],
+    methodVersion,
+    postQuantumRequired: postQuantumBefore || (signerSuite?.postQuantum ?? false),
+  });
+
+  // Scans what this call supplies. The state carried forward from the prior
+  // entry is already published, and refusing it would block a key rotation.
+  // The context options are skipped, since a context holds no keys. An
+  // authored `didDocument` is scanned by `prepareAuthoredDocument`.
   const { verificationMethods } = options;
-  assertNoPrivateKeyMaterial(verificationMethods, 'verificationMethods');
+  for (const name of DOC_REPLACEMENT_OPTIONS) {
+    if (name !== 'context') {
+      assertNoPrivateKeyMaterial(options[name], name);
+    }
+  }
 
   assertNoAuthoredDocumentOverlay(options);
 
@@ -410,6 +571,7 @@ export async function prepareUpdateEntry({
     updateKeys: keysToVerify,
     verifier: options.verifier,
     selfVerify: options.selfVerify,
+    methodVersion,
   });
 
   return entry;
@@ -421,13 +583,18 @@ export async function prepareDeactivationEntry({
   lastMeta,
   versionNumber,
   createdDate,
+  profile = WEBVH_PROFILE,
 }: {
   options: DeactivateDIDInterface;
   lastEntry: DIDLogEntry;
   lastMeta: DIDResolutionMeta;
   versionNumber: number;
   createdDate: string;
+  profile?: MethodProfile;
 }): Promise<DIDLogEntry> {
+  const methodVersion = methodVersionOfLog(options.log, profile);
+  assertSignerPermitted(options.signer, methodVersion, logHasPostQuantumProof(options.log));
+
   // An entry under pre-rotation is verified against its own updateKeys, which
   // must be the pre-committed keys, so it cannot also empty them.
   if (lastMeta.prerotation) {
@@ -460,6 +627,7 @@ export async function prepareDeactivationEntry({
     updateKeys: lastMeta.updateKeys,
     verifier: options.verifier,
     selfVerify: options.selfVerify,
+    methodVersion,
   });
 
   return entry;

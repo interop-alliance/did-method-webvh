@@ -609,7 +609,7 @@ describe('Witness Implementation Tests', async () => {
     expect(() => parseDidKeyDid('did:web:example.com')).toThrow('Malformed did:key DID');
   });
 
-  test('parseDidKeyVerificationMethod accepts fragment and no-fragment forms', () => {
+  test('parseDidKeyVerificationMethod accepts the #<multikey> form and refuses a fragmentless id', () => {
     const withFragment = witnessVerificationMethod(witness1);
     const withoutFragment = `did:key:${witness1.publicKeyMultibase}`;
 
@@ -618,11 +618,9 @@ describe('Witness Implementation Tests', async () => {
       fragment: witness1.publicKeyMultibase,
       keyMultibase: witness1.publicKeyMultibase!,
     });
-    expect(parseDidKeyVerificationMethod(withoutFragment)).toEqual({
-      did: withoutFragment,
-      fragment: undefined,
-      keyMultibase: witness1.publicKeyMultibase!,
-    });
+    expect(() => parseDidKeyVerificationMethod(withoutFragment)).toThrow(
+      'did:key verificationMethod must be did:key:<multikey>#<multikey>'
+    );
   });
 
   test('parseDidKeyVerificationMethod rejects relative and non-did:key values', () => {
@@ -640,7 +638,7 @@ describe('Witness Implementation Tests', async () => {
     const withMismatchedFragment = `did:key:${validMultibase}#${differentMultibase}`;
 
     expect(() => parseDidKeyVerificationMethod(withMismatchedFragment)).toThrow(
-      'did:key verificationMethod fragment must equal body multibase'
+      'did:key verificationMethod must be did:key:<multikey>#<multikey>'
     );
   });
 

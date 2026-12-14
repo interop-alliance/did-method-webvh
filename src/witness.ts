@@ -1,11 +1,20 @@
 import {
   createDataIntegrityProofTemplate,
-  prepareDataForSigning,
+  createSigningInput,
   resolvePublicKeyMultibase,
   signDataIntegrityProof,
   validateWebvhProofShape,
 } from './cryptography.js';
+import {
+  DEFAULT_CRYPTOSUITES,
+  decodeProofKey,
+  decodeProofValue,
+  describeKeyTypes,
+  type PermittedCryptosuites,
+  requirePermittedKey,
+} from './cryptosuites.js';
 import type {
+  DataIntegrityCryptosuite,
   DataIntegrityProof,
   DataIntegrityProofTemplate,
   DIDLogEntry,
@@ -16,8 +25,8 @@ import type {
   WitnessParameter,
   WitnessProofFileEntry,
 } from './interfaces.js';
+import { WEBVH_VERSION_1_0 } from './method_versions/profile.js';
 import { createDate } from './utils/iso8601-datetime.js';
-import { decodeEd25519Multikey, decodeMultikey, MultikeyCodec, multibaseDecode } from './utils/multiformats.js';
 import { fetchWitnessProofs, parseDidKeyDid, parseDidKeyVerificationMethod } from './utils.js';
 
 /**
@@ -102,14 +111,17 @@ export function resolveWitnessParameter(parameters: DIDLogEntry['parameters']): 
  * integer. Any other input is validated by `validateWitnessParameter` and
  * written as `{ threshold, witnesses }`.
  */
-export function toWitnessParameter(witness: WitnessParameter | null): WitnessParameter {
+export function toWitnessParameter(
+  witness: WitnessParameter | null,
+  rules: PermittedCryptosuites = WEBVH_VERSION_1_0
+): WitnessParameter {
   const { threshold, witnesses } = (witness ?? {}) as { threshold: unknown; witnesses: unknown };
   if (witnesses === undefined || (Array.isArray(witnesses) && witnesses.length === 0)) {
     assertIntegerThreshold(threshold);
     return {};
   }
   const normalized = { threshold, witnesses } as WitnessParameter;
-  validateWitnessParameter(normalized);
+  validateWitnessParameter(normalized, rules);
   return normalized;
 }
 
@@ -123,12 +135,17 @@ function assertIntegerThreshold(threshold: unknown): void {
 /**
  * Validates a witness parameter. `{}` (and an absent or `null` parameter)
  * disables witnessing. Any other value must carry a non-empty `witnesses`
- * array of distinct Ed25519 `did:key` DIDs and an integer `threshold` from 1
- * to the number of witnesses. The specification requires resolution to fail
- * on a malformed witness parameter rather than treat it as "no witnesses".
- * Keys other than `threshold` and `witnesses` are not checked.
+ * array of distinct `did:key` DIDs and an integer `threshold` from 1 to the
+ * number of witnesses. Each witness key must be of a type `rules` permits:
+ * Ed25519 alone by default (did:webvh 1.0 and did:vh), and also ML-DSA-44,
+ * ML-DSA-65 and ML-DSA-87 under did:webvh 1.1. The specification requires
+ * resolution to fail on a malformed witness parameter rather than treat it as "no
+ * witnesses". Keys other than `threshold` and `witnesses` are not checked.
  */
-export function validateWitnessParameter(witness: WitnessParameter | null | undefined): void {
+export function validateWitnessParameter(
+  witness: WitnessParameter | null | undefined,
+  rules: PermittedCryptosuites = WEBVH_VERSION_1_0
+): void {
   if (!witness) {
     return;
   }
@@ -161,11 +178,15 @@ export function validateWitnessParameter(witness: WitnessParameter | null | unde
       throw new Error('Witness DIDs must be did:key format');
     }
 
-    // did:webvh v1.0 requires witness keys to be Ed25519 multikeys.
+    // A witness key must be of a type the method version in effect permits.
     try {
-      decodeMultikey({ multikey: parsedDid.keyMultibase, expectedCodec: MultikeyCodec.ED25519_PUB });
+      requirePermittedKey(parsedDid.keyMultibase, rules);
     } catch (error) {
-      throw new Error(`Witness DID key type must be Ed25519 (multicodec 0xed01): ${w.id}`, { cause: error });
+      const permitted =
+        rules.cryptosuites.length === 1
+          ? 'Ed25519 (multicodec 0xed01)'
+          : `one of ${describeKeyTypes(rules.cryptosuites)}`;
+      throw new Error(`Witness DID key type must be ${permitted} under ${rules.method}: ${w.id}`, { cause: error });
     }
 
     if (ids.has(parsedDid.did)) {
@@ -179,25 +200,29 @@ const verifyWitnessProofSignature = async (
   proofSet: WitnessProofFileEntry,
   proof: DataIntegrityProof,
   verifier: Verifier,
-  resolveVM: ResolveVerificationMethod
+  resolveVM: ResolveVerificationMethod,
+  cryptosuites: readonly DataIntegrityCryptosuite[]
 ): Promise<boolean> => {
   try {
-    validateWebvhProofShape(proof, (field) => {
+    validateWebvhProofShape(proof, cryptosuites, (field) => {
       if (field === 'type') return 'Invalid witness proof type';
       if (field === 'proofPurpose') return 'Invalid witness proof purpose';
       return 'Invalid witness proof cryptosuite';
     });
 
-    const publicKey = decodeEd25519Multikey(await resolvePublicKeyMultibase(resolveVM, proof.verificationMethod));
+    const { suite, keyBytes } = decodeProofKey(await resolvePublicKeyMultibase(resolveVM, proof.verificationMethod));
+    if (suite.name !== proof.cryptosuite) {
+      throw new Error('Witness proof cryptosuite does not match its key type');
+    }
 
     const { proofValue, ...proofWithoutValue } = proof;
 
     // Verify against the proof entry's own versionId (what the witness signed); a
     // later proof cumulatively approves earlier entries.
-    const input = await prepareDataForSigning({ versionId: proofSet.versionId }, proofWithoutValue);
-    const signature = multibaseDecode(proofValue).bytes;
+    const input = await createSigningInput({ versionId: proofSet.versionId }, proofWithoutValue);
+    const signature = decodeProofValue(proofValue);
 
-    const verified = await verifier.verify(signature, input, publicKey);
+    const verified = await verifier.verify(signature, input, keyBytes, suite.algorithm);
 
     if (!verified) {
       throw new Error('Invalid witness proof signature');
@@ -216,10 +241,16 @@ export async function countVerifiedWitnessApprovals(
     resolveVM,
     threshold,
     proofVerificationCache,
+    cryptosuites = DEFAULT_CRYPTOSUITES,
   }: {
     verifier?: Verifier;
     /** Injected by the method layer; the default lives in `vm-resolver.ts`. */
     resolveVM: ResolveVerificationMethod;
+    /**
+     * The cryptosuites a witness proof may use: those of the method version
+     * in effect for the witnessed entry. Defaults to `eddsa-jcs-2022` alone.
+     */
+    cryptosuites?: readonly DataIntegrityCryptosuite[];
     /** When set, counting stops as soon as this many approvals are found. */
     threshold?: number;
     /**
@@ -253,7 +284,8 @@ export async function countVerifiedWitnessApprovals(
       } catch {
         continue;
       }
-      if (!witness || processedWitnesses.has(witness.id)) {
+      // A proof whose suite the method version does not permit cannot verify.
+      if (!witness || processedWitnesses.has(witness.id) || !cryptosuites.includes(proof.cryptosuite)) {
         continue;
       }
 
@@ -266,12 +298,12 @@ export async function countVerifiedWitnessApprovals(
         const cacheKey = `${proofSet.versionId}|${proof.verificationMethod}|${proof.proofValue}`;
         let pending = proofVerificationCache.get(cacheKey);
         if (!pending) {
-          pending = verifyWitnessProofSignature(proofSet, proof, verifier, resolveVM);
+          pending = verifyWitnessProofSignature(proofSet, proof, verifier, resolveVM, cryptosuites);
           proofVerificationCache.set(cacheKey, pending);
         }
         verified = await pending;
       } else {
-        verified = await verifyWitnessProofSignature(proofSet, proof, verifier, resolveVM);
+        verified = await verifyWitnessProofSignature(proofSet, proof, verifier, resolveVM, cryptosuites);
       }
 
       if (verified) {
